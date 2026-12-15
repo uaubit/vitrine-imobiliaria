@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Painel Administrativo — Grupo Reis Imobiliário</title>
+<link rel="icon" href="assets/logo-gri.jpg">
+<link rel="stylesheet" href="css/styles.css">
+<link rel="stylesheet" href="css/admin.css">
+</head>
+<body>
+<header class="topo">
+  <a class="marca" href="/">
+    <img src="assets/logo-gri.jpg" alt="Grupo Reis Imobiliário">
+    <span>GRUPO REIS<br><small>PAINEL ADMIN</small></span>
+  </a>
+  <nav class="menu" id="menuAdmin" style="display:none">
+    <a href="#" data-aba="resumo">Resumo</a>
+    <a href="#" data-aba="imoveis">Imóveis</a>
+    <a href="#" data-aba="leads">Leads <span id="badgeLeads" class="badge" style="display:none"></span></a>
+    <a href="#" data-aba="config">Configurações</a>
+    <a href="/" target="_blank" rel="noopener">Ver site ↗</a>
+    <a href="#" id="btnSair">Sair</a>
+  </nav>
+</header>
+<main id="adminApp" class="secao"></main>
+<script src="js/admin.js"></script>
+</body>
+</html>

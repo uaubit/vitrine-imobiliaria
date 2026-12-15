@@ -1,0 +1,10 @@
+{
+  "name": "portal-grupo-reis",
+  "version": "1.0.0",
+  "description": "Portal imobiliário do Grupo Reis Imobiliário (site público + painel administrativo)",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" },
+  "license": "UNLICENSED",
+  "private": true
+}
