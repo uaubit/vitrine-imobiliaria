@@ -1,146 +1,150 @@
 # Portal Grupo Reis Imobiliário
 
-Portal imobiliário completo do **Grupo Reis Imobiliário** (Belo Horizonte e região metropolitana):
-site público + painel administrativo, em Node.js **sem nenhuma dependência externa**
-(não precisa de `npm install`).
+Portal imobiliário do **Grupo Reis Imobiliário** (Belo Horizonte e região metropolitana):
+site público + painel administrativo, em Node.js **sem dependências externas**
+(não precisa de `npm install`). Requer Node.js 18+.
 
 ## O que tem
 
 **Site público**
-- Home com busca (comprar/alugar, palavra-chave/bairro, tipo, cidade, preço máximo)
-- Listagem de imóveis com filtros (finalidade, tipo, cidade, preço, quartos) e ordenação
-- Página de detalhe de cada imóvel, com botão de interesse no WhatsApp
-- Páginas de serviços: administração de aluguéis, venda, aluguel, **casa IPS — modelo inovado** e **Grupo da Casa Própria** (parcelas a partir de R$ 300/mês, condições confirmadas por escrito)
-- Formulário de contato/lead (salva no painel administrativo)
-- Botão flutuante de WhatsApp (0800 590 0466), favoritos, design preto/dourado responsivo
+- **Carrossel animado no cabeçalho** (slides, ordem, visibilidade e velocidade
+  administráveis no painel), com setas, pontos, pausar/continuar e deslizar no celular
+- **Busca simples**: cidade/bairro/palavra-chave, tipo e comprar/alugar, com ordenação
+- Vitrine e detalhe do imóvel com galeria de fotos e **vídeo do YouTube**
+- **Parede de cadastro** (aplicada no servidor): visitante vê 2 fotos e o início da
+  descrição; após cadastro gratuito, vê todas as fotos, descrição completa,
+  características, endereço e vídeo. Configurável por imóvel (liga/desliga, fotos livres)
+- 2 **imóveis fictícios de exemplo** (selo "Imóvel de exemplo"), editáveis/removíveis no painel
+- **Anuncie seu imóvel**: corretores e imobiliárias se cadastram (CRECI/empresa) e
+  publicam por **R$ 9,90 por anúncio via Pix** — o anúncio fica "aguardando pagamento",
+  depois da confirmação no painel vai para **moderação** e só então para a vitrine
+- Cadastro/login de clientes, corretores e imobiliárias; favoritos
+- Serviços (administração de aluguéis sem fiador — caução ou seguro-fiança —, venda,
+  aluguel, portal para anunciantes, gestão para imobiliárias). **Sem casas EPS no portal.**
+- **Projeto Casa Própria somente no rodapé**: página com texto e vídeo editáveis no
+  painel, formulário que vira lead e botão de WhatsApp — sem prometer entrada nem data
+- Formulário de contato/lead, botão flutuante de WhatsApp (0800 590 0466),
+  aviso de cookies e página de privacidade (LGPD), `robots.txt` e `sitemap.xml`
 
 **Painel administrativo — `/admin`**
-- Login de administrador (senha com hash scrypt, sessão por cookie HttpOnly)
-- Resumo: imóveis cadastrados, anúncios ativos, leads recebidos/novos
-- **CRUD de imóveis**: criar, editar, excluir; foto por URL ou upload de arquivo;
-  preço, finalidade, tipo, cidade/bairro, quartos/banheiros/vagas/área,
-  destaque na home e status (ativo, vendido, alugado, inativo)
-- **Leads**: lista dos contatos do formulário, botão direto para o WhatsApp do lead,
-  status (novo, contatado, fechado) e exclusão
-- **Configurações**: nome, WhatsApp, e-mail, cidade/área, título e subtítulo da home
-- Troca de senha do admin
+- Resumo (imóveis, pagamentos, moderação, receita, usuários, leads, fila de e-mails)
+- Imóveis: CRUD completo, galeria (URLs ou upload), vídeo, parede de cadastro,
+  fotos livres, selo de exemplo, destaque e status
+- **Pagamentos**: confirmar Pix / isentar / recusar (libera para moderação)
+- **Moderação**: aprovar/rejeitar anúncios de corretores e imobiliárias
+- **Usuários**: ativar/bloquear, isentar da taxa de publicação
+- **Carrossel**: CRUD dos slides do cabeçalho
+- **E-mails**: 6 templates editáveis (cadastro, senha alterada, novo imóvel, novo
+  aluguel, imóvel à venda, novo destaque) com variáveis `{{nome}}`, `{{imovel_titulo}}`
+  etc., e **fila de envio (outbox)** — cada evento gera o e-mail preenchido na fila;
+  o envio real usa a plataforma configurada (Resend/Zoho/SMTP) quando publicado
+- Leads com status (novo → fechado/perdido) e botão de WhatsApp
+- Configurações: contatos, taxa de publicação, **chave Pix**, instruções de pagamento,
+  carrossel (liga/desliga e velocidade), Projeto Casa Própria (título/texto/vídeo),
+  plataforma/remetente de e-mail; troca de senha do admin (revoga as sessões)
+
+**Segurança**
+- Lista branca de arquivos públicos (`.env`, `.git`, `data/`, código e README nunca são servidos)
+- Cookie de sessão `HttpOnly; SameSite=Lax` e `Secure` em produção/HTTPS
+- Rate limit em login, cadastro, leads, anúncios e uploads
+- Primeiro acesso do admin exige `INSTALL_TOKEN` do servidor (ou `ADMIN_USER`/`ADMIN_PASSWORD`)
+- Senha do admin forte (12+ caracteres, letras e números), hash scrypt; troca revoga sessões
+- Upload validado pelos bytes reais da imagem (JPG/PNG/WebP, sem SVG), até 5 MB, nome aleatório
+- Cabeçalhos de segurança (CSP, `nosniff`, `Referrer-Policy`, HSTS em produção) e erro genérico ao cliente
 
 **Persistência**
-- Banco em arquivo JSON: `data/db.json` (criado automaticamente na primeira execução,
-  semeado com os imóveis de exemplo de `js/data.js`)
-- Fotos enviadas pelo painel ficam em `uploads/`
-- `data/`, `uploads/` (exceto `.gitkeep`) e `.env` estão no `.gitignore`:
-  **não vão para o GitHub** — faça backup dessas pastas no servidor.
+- Banco JSON em `data/db.json` (criado na 1ª execução, semeado com os 2 exemplos de `js/data.js`)
+- Fotos enviadas em `uploads/`
+- `data/`, `uploads/*` (exceto `.gitkeep`) e `.env` estão no `.gitignore`: **não vão
+  para o GitHub** — backup dessas pastas no servidor é obrigatório.
 
-## Como rodar localmente
-
-Requer Node.js 18 ou superior.
+## Rodar localmente
 
 ```bash
 cd portal-grupo-reis
-node server.js
+INSTALL_TOKEN=um-token-forte PORT=8080 node server.js
 # Site:  http://localhost:8080
-# Admin: http://localhost:8080/admin
+# Admin: http://localhost:8080/admin  (1º acesso pede o INSTALL_TOKEN)
 ```
 
-Na primeira abertura do `/admin`, a tela de **primeiro acesso** pede para criar
-usuário e senha do administrador. Alternativa: definir as variáveis de ambiente
-`ADMIN_USER` e `ADMIN_PASSWORD` antes de subir o servidor (veja `.env.example`) —
-nesse caso o admin é criado a partir delas. **Nenhuma credencial fica no código.**
+## GitHub — fluxo de atualização
 
-Porta diferente: `PORT=3000 node server.js`.
+Repositório: `uaubit/vitrine-imobiliaria` (remote `origin` já configurado).
 
-## Como trocar os imóveis
-
-Pelo painel `/admin` → Imóveis → Novo imóvel / Editar (recomendado).
-Os imóveis de exemplo iniciais ficam em `js/data.js` e só servem para semear
-o banco na primeira execução; depois disso, quem manda é o `data/db.json`.
-Para recomeçar do zero, apague `data/db.json` e reinicie o servidor.
-
-## Hospedagem: GitHub → servidor KVM Hostinger → domínio + HTTPS
-
-Arquitetura prevista:
-
-```
-GitHub (uaubit/vitrine-imobiliaria)  →  Servidor KVM Hostinger (Node.js)
-                                              ↑
-                              Domínio gruporeisimobiliario.com.br (DNS)
-                                              ↑
-                                   HTTPS (Caddy ou Nginx + Let's Encrypt)
-```
-
-### 1. Código no GitHub
+**Primeiro envio** (precisa da autenticação do Eudes na conta GitHub `uaubit`):
 
 ```bash
-git remote add origin https://github.com/uaubit/vitrine-imobiliaria.git
 git push -u origin main
 ```
 
-### 2. Servidor KVM (Hostinger)
-
-Com o KVM contratado (recomendado: KVM 2 — 2 vCPU, 8 GB RAM), via SSH:
+**Toda atualização futura do portal:**
 
 ```bash
-# Node.js 20 (Ubuntu/Debian)
+git status
+git add .
+git commit -m "descreva a mudança"
+git push origin main
+```
+
+Regras: nunca commitar `.env`, `data/` ou `uploads/` (já estão no `.gitignore`);
+segredos (token de instalação, chaves de e-mail) vivem só no servidor.
+
+## Publicar no KVM (Hostinger) — semana da publicação
+
+Pré-requisitos: código no GitHub, KVM contratado (recomendado KVM 2) e domínio
+`gruporeisimobiliario.com.br` na Hostinger.
+
+```bash
+# 1) Node.js 20 + git (Ubuntu/Debian)
 curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
 sudo apt install -y nodejs git
 
-# Código
+# 2) Código e ambiente
 git clone https://github.com/uaubit/vitrine-imobiliaria.git /var/www/portal-grupo-reis
 cd /var/www/portal-grupo-reis
-cp .env.example .env   # ajuste PORT e, se quiser, ADMIN_USER/ADMIN_PASSWORD
-```
+cp .env.example .env   # ajuste PORT, NODE_ENV=production, SITE_URL e INSTALL_TOKEN forte
 
-Manter o site no ar (reinicia sozinho e sobe com o servidor) — opção simples com PM2:
-
-```bash
+# 3) Manter no ar com PM2
 sudo npm install -g pm2
 pm2 start server.js --name portal-grupo-reis
 pm2 save && pm2 startup
 ```
 
-Atualizações futuras: `git pull && pm2 restart portal-grupo-reis`
-(os dados em `data/` e as fotos em `uploads/` não são tocados pelo pull).
+4. **DNS** (painel Hostinger): registros `A` de `@` e `www` apontando para o IP do KVM.
+5. **HTTPS** com Caddy (Let's Encrypt automático): `sudo apt install -y caddy` e
+   `/etc/caddy/Caddyfile` com `gruporeisimobiliario.com.br, www.gruporeisimobiliario.com.br { reverse_proxy localhost:8080 }`,
+   depois `sudo systemctl reload caddy`. (Alternativa: Nginx + Certbot.)
+6. **Primeiro acesso**: abrir `https://gruporeisimobiliario.com.br/admin`, criar o admin
+   com o `INSTALL_TOKEN`, remover o token do `.env`, preencher a **chave Pix** e o
+   **vídeo do Projeto Casa Própria** em Configurações, e trocar os imóveis de exemplo
+   pelos reais.
 
-### 3. Domínio
-
-No painel DNS do domínio (Hostinger), apontar para o IP do KVM:
-
-| Tipo | Nome | Valor |
-|------|------|-------|
-| A | @ | IP do servidor KVM |
-| A | www | IP do servidor KVM |
-
-### 4. HTTPS
-
-Opção mais simples — **Caddy** (certificado Let's Encrypt automático):
+**Atualizar o portal publicado** (depois de cada `git push`):
 
 ```bash
-sudo apt install -y caddy
+cd /var/www/portal-grupo-reis
+git pull
+pm2 restart portal-grupo-reis
 ```
 
-`/etc/caddy/Caddyfile`:
+Os dados (`data/`) e fotos (`uploads/`) não são tocados pelo pull.
+Rollback: `git checkout <commit-anterior> && pm2 restart portal-grupo-reis`
+(depois `git checkout main` para voltar).
 
-```
-gruporeisimobiliario.com.br, www.gruporeisimobiliario.com.br {
-    reverse_proxy localhost:8080
-}
-```
+## Operação (roteiro P1)
 
-```bash
-sudo systemctl reload caddy
-```
-
-Alternativa: Nginx como proxy reverso para `localhost:8080` + Certbot
-(`sudo certbot --nginx -d gruporeisimobiliario.com.br -d www.gruporeisimobiliario.com.br`).
-
-Com o HTTPS ativo, o painel fica em `https://gruporeisimobiliario.com.br/admin`.
-
-### Backup
-
-Copiar periodicamente `data/db.json` e a pasta `uploads/` do servidor
-(ex.: `rsync`/`scp` ou snapshot do KVM na Hostinger). É onde vivem os
-imóveis cadastrados, os leads e as fotos enviadas.
+- **Backup automático**: agendar cópia diária de `data/db.json` + `uploads/` para fora
+  do KVM (ex.: `rsync`/`scp` ou snapshot Hostinger) e testar a restauração.
+- **SEO**: definir `SITE_URL`, conferir `robots.txt`/`sitemap.xml`; evolução futura:
+  URLs limpas/páginas por imóvel renderizadas no servidor e dados estruturados.
+- **LGPD**: página de privacidade e aviso de cookies já existem; manter canal de
+  direitos do titular (e-mail/WhatsApp) e rotina de exclusão de leads a pedido.
+- **Performance**: fotos otimizadas/WebP; proxy (Caddy/Nginx) com compressão e cache;
+  quando houver muitos anunciantes/pagamentos, migrar o JSON para SQLite/PostgreSQL.
+- **Monitoramento**: `GET /api/health` para checagem de queda; logs do PM2 com rotação
+  (`pm2 install pm2-logrotate`).
+- **E-mails**: conectar a plataforma escolhida (Resend) e a chave só no `.env` do
+  servidor para esvaziar a fila de envio.
 
 ## Estrutura
 
@@ -149,19 +153,17 @@ portal-grupo-reis/
 ├── server.js          # servidor Node (site + API + admin), sem dependências
 ├── index.html         # site público
 ├── admin.html         # painel administrativo
-├── css/styles.css     # visual preto/dourado do site
+├── css/styles.css     # visual preto/dourado + carrossel
 ├── css/admin.css      # visual do painel
-├── js/app.js          # site público (busca, listagem, detalhe, páginas, lead)
-├── js/admin.js        # painel (login, CRUD, leads, configurações)
-├── js/data.js         # imóveis de exemplo (semente inicial) + dados da empresa
+├── js/app.js          # site público
+├── js/admin.js        # painel
+├── js/data.js         # 2 imóveis de exemplo (semente) + dados da empresa
 ├── assets/logo-gri.jpg
 ├── data/db.json       # banco (gerado em execução; fora do Git)
-├── uploads/           # fotos enviadas pelo painel (fora do Git)
+├── uploads/           # fotos enviadas (fora do Git)
 ├── .env.example       # modelo de variáveis de ambiente
 └── package.json
 ```
 
-## Contato exibido no site
-
-WhatsApp 0800 590 0466 · atendimento@gruporeisimobiliario.com.br ·
+Contato exibido: WhatsApp 0800 590 0466 · atendimento@gruporeisimobiliario.com.br ·
 gruporeisimobiliario.com.br — editável em `/admin` → Configurações.

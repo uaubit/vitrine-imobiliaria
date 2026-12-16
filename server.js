@@ -1,13 +1,6 @@
-// ============================================================
-// Portal Grupo Reis Imobiliário — servidor (Node.js, sem dependências)
-// - Serve o site público e o painel administrativo (/admin)
-// - API REST: imóveis, leads, configurações, login admin, upload de fotos
-// - Persistência: arquivo JSON em data/db.json (criado na 1ª execução,
-//   semeado com os imóveis de exemplo de js/data.js)
-// - Admin inicial: variáveis de ambiente ADMIN_USER / ADMIN_PASSWORD,
-//   ou tela de primeiro acesso em /admin se nenhuma senha existir.
-// Rodar:  node server.js   (porta: variável PORT, padrão 8080)
-// ============================================================
+// Portal Grupo Reis Imobiliário — Node.js sem dependências.
+// Site público + painel admin + cadastro de visitantes/anunciantes.
+// Persistência JSON em data/db.json. Rodar: node server.js (PORT, padrão 8080)
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
@@ -15,39 +8,70 @@ const crypto = require("crypto");
 const vm = require("vm");
 
 const ROOT = __dirname;
+// Carrega .env simples (KEY=VALUE), sem sobrescrever variáveis já definidas.
+try {
+  for (const linha of fs.readFileSync(path.join(ROOT, ".env"), "utf8").split(/\r?\n/)) {
+    const m = linha.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/i);
+    if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].replace(/^["']|["']$/g, "");
+  }
+} catch { /* sem .env */ }
+
 const PORT = process.env.PORT || 8080;
-const DATA_DIR = path.join(ROOT, "data");
+const PRODUCAO = process.env.NODE_ENV === "production";
+const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(ROOT, "data");
 const DB_FILE = path.join(DATA_DIR, "db.json");
 const UPLOADS = path.join(ROOT, "uploads");
 
-// ---------- banco de dados (JSON) ----------
+// ---------- banco ----------
+const TEMPLATES_PADRAO = [
+  { id: "cadastro", nome: "Cadastro realizado", ativo: true, assunto: "Bem-vindo(a) ao Portal Grupo Reis, {{nome}}", corpo: "Olá, {{nome}}! Seu cadastro no Portal Grupo Reis Imobiliário foi realizado com sucesso. Agora você vê fotos, descrição completa e vídeo dos imóveis. Grupo Reis Imobiliário — WhatsApp 0800 590 0466." },
+  { id: "senha", nome: "Senha alterada", ativo: true, assunto: "Sua senha foi alterada — Portal Grupo Reis", corpo: "Olá, {{nome}}. A senha da sua conta no Portal Grupo Reis foi alterada. Se não foi você, fale conosco no WhatsApp 0800 590 0466." },
+  { id: "novo-imovel", nome: "Novo imóvel", ativo: true, assunto: "Novo imóvel no portal: {{imovel_titulo}}", corpo: "Olá, {{nome}}! Novo imóvel publicado: {{imovel_titulo}} ({{imovel_bairro}}, {{imovel_cidade}}) por {{imovel_preco}}. Veja no portal ou chame no WhatsApp 0800 590 0466." },
+  { id: "novo-aluguel", nome: "Novo imóvel para alugar", ativo: true, assunto: "Para alugar: {{imovel_titulo}}", corpo: "Olá, {{nome}}! Novo imóvel para alugar: {{imovel_titulo}} ({{imovel_bairro}}, {{imovel_cidade}}) por {{imovel_preco}}/mês. Garantia por caução ou seguro-fiança." },
+  { id: "imovel-venda", nome: "Imóvel à venda", ativo: true, assunto: "À venda: {{imovel_titulo}}", corpo: "Olá, {{nome}}! Imóvel à venda: {{imovel_titulo}} ({{imovel_bairro}}, {{imovel_cidade}}) por {{imovel_preco}}." },
+  { id: "destaque", nome: "Novo destaque", ativo: true, assunto: "Destaque do portal: {{imovel_titulo}}", corpo: "Olá, {{nome}}! Novo destaque: {{imovel_titulo}} ({{imovel_bairro}}, {{imovel_cidade}}) por {{imovel_preco}}." },
+];
+const CONFIG_PADRAO = {
+  nome: "Grupo Reis Imobiliário", whatsapp: "558005900466", whatsappExibicao: "0800 590 0466",
+  email: "atendimento@gruporeisimobiliario.com.br", cidade: "Belo Horizonte – MG e região metropolitana",
+  heroTitulo: "Seu próximo imóvel em Belo Horizonte e região",
+  heroSubtitulo: "Casas, apartamentos, lotes e lojas para comprar ou alugar, com atendimento próximo e transparente do Grupo Reis Imobiliário.",
+  taxaPublicacao: 9.9, pixChave: "", pixInstrucoes: "Pague via Pix e envie o comprovante no WhatsApp 0800 590 0466. A publicação é liberada após a confirmação do pagamento e a moderação.",
+  carrosselAtivo: true, carrosselVelocidade: 5,
+  casaPropriaTitulo: "Projeto Casa Própria",
+  casaPropriaTexto: "Um grupo de pessoas se organizando juntas para conquistar a casa própria. As condições completas são apresentadas e confirmadas por escrito antes de qualquer assinatura. Deixe seus dados ou chame no WhatsApp para saber como funciona.",
+  casaPropriaVideo: "",
+  emailPlataforma: "resend", emailRemetente: "atendimento@gruporeisimobiliario.com.br", emailResponderPara: "atendimento@gruporeisimobiliario.com.br",
+};
 function seedImoveis() {
   try {
     const src = fs.readFileSync(path.join(ROOT, "js", "data.js"), "utf8");
-    const ctx = {};
-    vm.createContext(ctx);
+    const ctx = {}; vm.createContext(ctx);
     vm.runInContext(src + "\n;this.__IMOVEIS = IMOVEIS;", ctx);
-    return ctx.__IMOVEIS.map((i) => ({ ...i, status: "ativo" }));
+    return ctx.__IMOVEIS;
   } catch { return []; }
 }
 function loadDB() {
-  if (fs.existsSync(DB_FILE)) {
-    try { return JSON.parse(fs.readFileSync(DB_FILE, "utf8")); } catch { /* recria */ }
+  let db = null;
+  if (fs.existsSync(DB_FILE)) { try { db = JSON.parse(fs.readFileSync(DB_FILE, "utf8")); } catch { db = null; } }
+  if (!db) db = { imoveis: seedImoveis(), leads: [], admin: null };
+  db.config = { ...CONFIG_PADRAO, ...(db.config || {}) };
+  db.leads ||= []; db.usuarios ||= []; db.pagamentos ||= [];
+  db.carrossel ||= [
+    { id: "c1", foto: "https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?auto=format&fit=crop&w=1800&q=80", titulo: "Seu próximo imóvel em Belo Horizonte e região", texto: "Casas, apartamentos, lotes e lojas para comprar ou alugar.", link: "#/imoveis", ordem: 1, visivel: true },
+    { id: "c2", foto: "https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1800&q=80", titulo: "Anuncie seu imóvel no portal", texto: "Corretores e imobiliárias publicam por R$ 9,90 por anúncio.", link: "#/anuncie", ordem: 2, visivel: true },
+    { id: "c3", foto: "https://images.unsplash.com/photo-1568605114967-8130f3a36994?auto=format&fit=crop&w=1800&q=80", titulo: "Administração de aluguéis sem fiador", texto: "Garantia por caução ou seguro-fiança, com gestão completa.", link: "#/servicos", ordem: 3, visivel: true },
+  ];
+  db.emailTemplates ||= TEMPLATES_PADRAO;
+  db.emailOutbox ||= [];
+  for (const i of db.imoveis) {
+    i.fotos ||= i.foto ? [i.foto] : [];
+    i.foto = i.fotos[0] || i.foto || "";
+    i.videoYoutube ||= ""; i.paredeCadastro = i.paredeCadastro !== false;
+    i.fotosLivres = Number(i.fotosLivres ?? 2);
+    i.exemplo = !!i.exemplo; i.anuncianteId ||= null;
+    i.endereco ||= ""; i.status ||= "ativo";
   }
-  const db = {
-    imoveis: seedImoveis(),
-    leads: [],
-    config: {
-      nome: "Grupo Reis Imobiliário",
-      whatsapp: "558005900466",
-      whatsappExibicao: "0800 590 0466",
-      email: "atendimento@gruporeisimobiliario.com.br",
-      cidade: "Belo Horizonte – MG e região metropolitana",
-      heroTitulo: "Seu próximo imóvel em Belo Horizonte e região",
-      heroSubtitulo: "Casas, apartamentos, lotes e lojas para comprar ou alugar, com atendimento próximo e transparente do Grupo Reis Imobiliário.",
-    },
-    admin: null, // { usuario, salt, hash } — criado no 1º acesso ou via env
-  };
   saveDB(db);
   return db;
 }
@@ -59,238 +83,441 @@ function saveDB(db) {
 }
 let db = loadDB();
 
-// admin via variáveis de ambiente (tem prioridade e não grava senha pura)
-function hashSenha(senha, salt) {
-  return crypto.scryptSync(senha, salt, 64).toString("hex");
-}
+const hashSenha = (senha, salt) => crypto.scryptSync(senha, salt, 64).toString("hex");
+const novoHash = (senha) => { const salt = crypto.randomBytes(16).toString("hex"); return { salt, hash: hashSenha(senha, salt) }; };
+const confereSenha = (senha, reg) => !!reg && crypto.timingSafeEqual(Buffer.from(hashSenha(String(senha || ""), reg.salt), "hex"), Buffer.from(reg.hash, "hex"));
+const senhaAdminForte = (s) => String(s || "").length >= 12 && /[A-Za-z]/.test(s) && /\d/.test(s);
 if (process.env.ADMIN_PASSWORD) {
-  const salt = crypto.randomBytes(16).toString("hex");
-  db.admin = {
-    usuario: process.env.ADMIN_USER || "admin",
-    salt, hash: hashSenha(process.env.ADMIN_PASSWORD, salt),
-  };
+  db.admin = { usuario: process.env.ADMIN_USER || "admin", ...novoHash(process.env.ADMIN_PASSWORD) };
   saveDB(db);
 }
 
-// ---------- sessões ----------
-const sessoes = new Map(); // token -> { usuario, expira }
-function novaSessao(usuario) {
+// ---------- sessões / rate limit ----------
+const sessoes = new Map(); // token -> {tipo:'admin'|'usuario', id, usuario, expira}
+function novaSessao(dados) {
   const token = crypto.randomBytes(32).toString("hex");
-  sessoes.set(token, { usuario, expira: Date.now() + 1000 * 60 * 60 * 12 });
+  sessoes.set(token, { ...dados, expira: Date.now() + 12 * 3600 * 1000 });
   return token;
 }
 function sessaoDoReq(req) {
-  const cookie = req.headers.cookie || "";
-  const m = cookie.match(/gr_sessao=([a-f0-9]+)/);
+  const m = (req.headers.cookie || "").match(/gr_sessao=([a-f0-9]+)/);
   if (!m) return null;
   const s = sessoes.get(m[1]);
   if (!s || s.expira < Date.now()) { sessoes.delete(m[1]); return null; }
-  return s;
+  return { ...s, token: m[1] };
+}
+const limites = new Map();
+function rateLimit(req, chave, max, janelaMs) {
+  const ip = (req.headers["x-forwarded-for"] || req.socket.remoteAddress || "?").toString().split(",")[0].trim();
+  const k = chave + "|" + ip, agora = Date.now();
+  const arr = (limites.get(k) || []).filter((t) => agora - t < janelaMs);
+  if (arr.length >= max) { limites.set(k, arr); return false; }
+  arr.push(agora); limites.set(k, arr); return true;
 }
 
-// ---------- utilidades HTTP ----------
+// ---------- utilidades ----------
+function cabecalhosSeguranca(res) {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  res.setHeader("Content-Security-Policy", "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src https://www.youtube-nocookie.com https://www.youtube.com; connect-src 'self'; base-uri 'self'; form-action 'self'");
+  if (PRODUCAO) res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+}
 function json(res, status, obj, headers = {}) {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", ...headers });
+  cabecalhosSeguranca(res);
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers });
   res.end(JSON.stringify(obj));
+}
+function cookieSessao(req, token) {
+  const seguro = PRODUCAO || req.headers["x-forwarded-proto"] === "https" || process.env.COOKIE_SECURE === "1";
+  return `gr_sessao=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=43200${seguro ? "; Secure" : ""}`;
 }
 function lerCorpo(req, limite = 12 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     let tam = 0; const partes = [];
-    req.on("data", (c) => { tam += c.length; if (tam > limite) reject(new Error("corpo grande demais")); else partes.push(c); });
+    req.on("data", (c) => { tam += c.length; if (tam > limite) reject(new Error("corpo grande")); else partes.push(c); });
     req.on("end", () => resolve(Buffer.concat(partes).toString("utf8")));
     req.on("error", reject);
   });
 }
-async function lerJSON(req) {
-  const txt = await lerCorpo(req);
-  return txt ? JSON.parse(txt) : {};
+const lerJSON = async (req) => { const t = await lerCorpo(req); return t ? JSON.parse(t) : {}; };
+const limparTexto = (v, max = 500) => String(v ?? "").trim().slice(0, max);
+const numero = (v) => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? n : 0; };
+const idNovo = (p) => p + Date.now().toString(36).toUpperCase() + crypto.randomBytes(2).toString("hex").toUpperCase();
+
+function enfileirarEmail(templateId, vars) {
+  const t = db.emailTemplates.find((x) => x.id === templateId);
+  if (!t || !t.ativo || !vars.email) return;
+  const preencher = (s) => String(s || "").replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? "");
+  db.emailOutbox.unshift({
+    id: idNovo("EM-"), template: templateId, para: vars.email,
+    assunto: preencher(t.assunto), corpo: preencher(t.corpo),
+    status: "aguardando_envio", plataforma: db.config.emailPlataforma,
+    criadoEm: new Date().toISOString(),
+  });
 }
-const MIME = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".json": "application/json" };
-function servirArquivo(res, caminho) {
+const varsImovel = (i, u = {}) => ({
+  nome: u.nome || "", email: u.email || "", imovel_titulo: i.titulo, imovel_bairro: i.bairro,
+  imovel_cidade: i.cidade, imovel_preco: "R$ " + Number(i.preco || 0).toLocaleString("pt-BR"),
+});
+
+function validarImovel(b, existente) {
+  const fotos = (Array.isArray(b.fotos) ? b.fotos : String(b.fotos || b.foto || "").split(/\r?\n/))
+    .map((f) => limparTexto(f, 600)).filter(Boolean).slice(0, 20);
+  const statusOk = ["ativo", "vendido", "alugado", "inativo", "aguardando_pagamento", "pendente_moderacao", "rejeitado"];
+  return {
+    id: existente?.id || limparTexto(b.id, 30) || idNovo("GR-"),
+    titulo: limparTexto(b.titulo, 140),
+    finalidade: ["venda", "aluguel"].includes(b.finalidade) ? b.finalidade : "venda",
+    tipo: ["casa", "apartamento", "lote", "loja", "cobertura"].includes(b.tipo) ? b.tipo : "casa",
+    preco: numero(b.preco), cidade: limparTexto(b.cidade, 80), bairro: limparTexto(b.bairro, 80),
+    endereco: limparTexto(b.endereco, 200),
+    quartos: numero(b.quartos), banheiros: numero(b.banheiros), vagas: numero(b.vagas), area: numero(b.area),
+    fotos, foto: fotos[0] || "", videoYoutube: limparTexto(b.videoYoutube, 300),
+    descricao: limparTexto(b.descricao, 4000), destaque: !!b.destaque, exemplo: !!b.exemplo,
+    paredeCadastro: b.paredeCadastro !== false && b.paredeCadastro !== "false",
+    fotosLivres: Math.max(0, Math.min(20, numero(b.fotosLivres ?? 2))),
+    anuncianteId: existente?.anuncianteId ?? b.anuncianteId ?? null,
+    status: statusOk.includes(b.status) ? b.status : (existente?.status || "ativo"),
+    criadoEm: existente?.criadoEm || new Date().toISOString(),
+  };
+}
+// Parede de cadastro aplicada no servidor: visitante não recebe o conteúdo bloqueado.
+function imovelPublico(i, logado) {
+  const base = { ...i };
+  if (logado || !i.paredeCadastro) return { ...base, bloqueado: false };
+  const livres = i.fotos.slice(0, i.fotosLivres);
+  return {
+    ...base, fotos: livres, foto: livres[0] || "", totalFotos: i.fotos.length,
+    descricao: i.descricao.slice(0, 160) + (i.descricao.length > 160 ? "…" : ""),
+    videoYoutube: "", endereco: "", quartos: 0, banheiros: 0, vagas: 0, area: 0, bloqueado: true,
+  };
+}
+const usuarioPublico = (u) => u && ({ id: u.id, nome: u.nome, email: u.email, telefone: u.telefone, tipo: u.tipo, creci: u.creci, empresa: u.empresa, ativo: u.ativo, isento: !!u.isento });
+
+const MIME = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".ico": "image/x-icon" };
+function servirArquivo(req, res, caminho) {
   fs.readFile(caminho, (err, dados) => {
-    if (err) { res.writeHead(404); return res.end("Não encontrado"); }
-    res.writeHead(200, { "Content-Type": MIME[path.extname(caminho).toLowerCase()] || "application/octet-stream" });
+    if (err) { cabecalhosSeguranca(res); res.writeHead(404); return res.end("Não encontrado"); }
+    cabecalhosSeguranca(res);
+    const ext = path.extname(caminho).toLowerCase();
+    res.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream", "Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=86400" });
     res.end(dados);
   });
 }
-const limparTexto = (v, max = 500) => String(v ?? "").trim().slice(0, max);
-const numero = (v) => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? n : 0; };
-
-function validarImovel(b, existente) {
-  const finalidades = ["venda", "aluguel"];
-  const tipos = ["casa", "apartamento", "lote", "loja", "cobertura"];
-  const status = ["ativo", "vendido", "alugado", "inativo"];
-  return {
-    id: existente?.id || limparTexto(b.id, 30) || "GR-" + Date.now().toString(36).toUpperCase(),
-    titulo: limparTexto(b.titulo, 140),
-    finalidade: finalidades.includes(b.finalidade) ? b.finalidade : "venda",
-    tipo: tipos.includes(b.tipo) ? b.tipo : "casa",
-    preco: numero(b.preco),
-    cidade: limparTexto(b.cidade, 80),
-    bairro: limparTexto(b.bairro, 80),
-    quartos: numero(b.quartos), banheiros: numero(b.banheiros),
-    vagas: numero(b.vagas), area: numero(b.area),
-    foto: limparTexto(b.foto, 600),
-    descricao: limparTexto(b.descricao, 2000),
-    destaque: !!b.destaque,
-    status: status.includes(b.status) ? b.status : "ativo",
-  };
+function tipoImagemReal(buf) {
+  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "jpg";
+  if (buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "png";
+  if (buf.length > 12 && buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP") return "webp";
+  return null;
 }
 
 // ---------- rotas ----------
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
-  const rota = url.pathname;
-  const metodo = req.method;
+  const rota = url.pathname, metodo = req.method;
+  const sessao = sessaoDoReq(req);
+  const ehAdmin = sessao?.tipo === "admin";
+  const usuarioLogado = sessao?.tipo === "usuario" ? db.usuarios.find((u) => u.id === sessao.id && u.ativo) : null;
   try {
-    // ===== API pública =====
+    // ===== público =====
     if (rota === "/api/imoveis" && metodo === "GET") {
-      return json(res, 200, db.imoveis.filter((i) => i.status !== "inativo"));
+      const logado = ehAdmin || !!usuarioLogado;
+      return json(res, 200, db.imoveis.filter((i) => ["ativo", "vendido", "alugado"].includes(i.status)).map((i) => imovelPublico(i, logado)));
     }
-    if (rota === "/api/config" && metodo === "GET") return json(res, 200, db.config);
+    const mPub = rota.match(/^\/api\/imoveis\/(.+)$/);
+    if (mPub && metodo === "GET") {
+      const i = db.imoveis.find((x) => x.id === decodeURIComponent(mPub[1]) && ["ativo", "vendido", "alugado"].includes(x.status));
+      if (!i) return json(res, 404, { erro: "Imóvel não encontrado." });
+      return json(res, 200, imovelPublico(i, ehAdmin || !!usuarioLogado));
+    }
+    if (rota === "/api/config" && metodo === "GET") {
+      const { emailPlataforma, emailRemetente, emailResponderPara, ...pub } = db.config;
+      return json(res, 200, { ...pub, carrossel: db.carrossel.filter((c) => c.visivel).sort((a, b) => a.ordem - b.ordem) });
+    }
     if (rota === "/api/leads" && metodo === "POST") {
+      if (!rateLimit(req, "leads", 10, 3600e3)) return json(res, 429, { erro: "Muitos envios. Tente novamente mais tarde." });
       const b = await lerJSON(req);
-      const lead = {
-        id: Date.now().toString(36) + crypto.randomBytes(3).toString("hex"),
-        nome: limparTexto(b.nome, 120), telefone: limparTexto(b.telefone, 30),
-        email: limparTexto(b.email, 120), interesse: limparTexto(b.interesse, 60),
-        imovel: limparTexto(b.imovel, 140), mensagem: limparTexto(b.mensagem, 1500),
-        status: "novo", criadoEm: new Date().toISOString(),
-      };
+      const lead = { id: idNovo("LD-"), nome: limparTexto(b.nome, 120), telefone: limparTexto(b.telefone, 30), email: limparTexto(b.email, 120), interesse: limparTexto(b.interesse, 80), imovel: limparTexto(b.imovel, 140), mensagem: limparTexto(b.mensagem, 1500), status: "novo", criadoEm: new Date().toISOString() };
       if (!lead.nome || !lead.telefone) return json(res, 400, { erro: "Informe nome e telefone/WhatsApp." });
       db.leads.unshift(lead); saveDB(db);
       return json(res, 201, { ok: true });
     }
+    if (rota === "/api/health" && metodo === "GET") return json(res, 200, { ok: true });
 
-    // ===== autenticação admin =====
-    if (rota === "/api/admin/status" && metodo === "GET") {
-      return json(res, 200, { configurado: !!db.admin, logado: !!sessaoDoReq(req) });
+    // ===== cadastro / login de usuários =====
+    if (rota === "/api/cadastro" && metodo === "POST") {
+      if (!rateLimit(req, "cadastro", 10, 3600e3)) return json(res, 429, { erro: "Muitos cadastros. Tente novamente mais tarde." });
+      const b = await lerJSON(req);
+      const email = limparTexto(b.email, 120).toLowerCase();
+      if (!limparTexto(b.nome, 120) || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json(res, 400, { erro: "Informe nome e e-mail válido." });
+      if (String(b.senha || "").length < 8) return json(res, 400, { erro: "A senha precisa ter pelo menos 8 caracteres." });
+      if (db.usuarios.some((u) => u.email === email)) return json(res, 409, { erro: "Já existe cadastro com esse e-mail. Faça login." });
+      const tipo = ["cliente", "corretor", "imobiliaria"].includes(b.tipo) ? b.tipo : "cliente";
+      const u = { id: idNovo("US-"), nome: limparTexto(b.nome, 120), email, telefone: limparTexto(b.telefone, 30), tipo, creci: limparTexto(b.creci, 40), empresa: limparTexto(b.empresa, 120), ativo: true, isento: false, ...novoHash(String(b.senha)), criadoEm: new Date().toISOString() };
+      db.usuarios.push(u);
+      enfileirarEmail("cadastro", { nome: u.nome, email: u.email });
+      saveDB(db);
+      const token = novaSessao({ tipo: "usuario", id: u.id, usuario: u.email });
+      return json(res, 201, { ok: true, usuario: usuarioPublico(u) }, { "Set-Cookie": cookieSessao(req, token) });
     }
+    if (rota === "/api/login" && metodo === "POST") {
+      if (!rateLimit(req, "login-usuario", 15, 15 * 60e3)) return json(res, 429, { erro: "Muitas tentativas. Aguarde alguns minutos." });
+      const b = await lerJSON(req);
+      const u = db.usuarios.find((x) => x.email === limparTexto(b.email, 120).toLowerCase());
+      if (!u || !u.ativo || !confereSenha(b.senha, u)) return json(res, 401, { erro: "E-mail ou senha incorretos." });
+      const token = novaSessao({ tipo: "usuario", id: u.id, usuario: u.email });
+      return json(res, 200, { ok: true, usuario: usuarioPublico(u) }, { "Set-Cookie": cookieSessao(req, token) });
+    }
+    if (rota === "/api/logout" && metodo === "POST") {
+      if (sessao) sessoes.delete(sessao.token);
+      return json(res, 200, { ok: true }, { "Set-Cookie": "gr_sessao=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0" });
+    }
+    if (rota === "/api/eu" && metodo === "GET") return json(res, 200, { usuario: usuarioPublico(usuarioLogado), admin: ehAdmin });
+
+    // ===== anunciante (corretor/imobiliária) =====
+    if (rota.startsWith("/api/anunciante/")) {
+      if (!usuarioLogado || !["corretor", "imobiliaria"].includes(usuarioLogado.tipo))
+        return json(res, 401, { erro: "Faça login como corretor ou imobiliária para anunciar." });
+      if (rota === "/api/anunciante/imoveis" && metodo === "GET")
+        return json(res, 200, db.imoveis.filter((i) => i.anuncianteId === usuarioLogado.id));
+      if (rota === "/api/anunciante/imoveis" && metodo === "POST") {
+        if (!rateLimit(req, "anuncio", 20, 3600e3)) return json(res, 429, { erro: "Muitos anúncios em pouco tempo." });
+        const imovel = validarImovel({ ...(await lerJSON(req)), anuncianteId: usuarioLogado.id, status: usuarioLogado.isento ? "pendente_moderacao" : "aguardando_pagamento" });
+        if (!imovel.titulo) return json(res, 400, { erro: "Informe o título do imóvel." });
+        db.imoveis.unshift(imovel);
+        let pagamento = null;
+        if (!usuarioLogado.isento) {
+          pagamento = { id: idNovo("PG-"), imovelId: imovel.id, usuarioId: usuarioLogado.id, valor: db.config.taxaPublicacao, status: "aguardando", criadoEm: new Date().toISOString() };
+          db.pagamentos.unshift(pagamento);
+        }
+        saveDB(db);
+        return json(res, 201, { imovel, pagamento, pixChave: db.config.pixChave, pixInstrucoes: db.config.pixInstrucoes, taxa: db.config.taxaPublicacao });
+      }
+      return json(res, 404, { erro: "Rota não encontrada." });
+    }
+
+    // ===== upload (admin ou anunciante) =====
+    if (rota === "/api/upload" && metodo === "POST") {
+      if (!ehAdmin && !usuarioLogado) return json(res, 401, { erro: "Faça login para enviar fotos." });
+      if (!rateLimit(req, "upload", 60, 3600e3)) return json(res, 429, { erro: "Muitos uploads. Aguarde." });
+      const b = await lerJSON(req);
+      const m = String(b.dadosBase64 || "").match(/^data:image\/[a-z+]+;base64,(.+)$/);
+      if (!m) return json(res, 400, { erro: "Envie uma imagem PNG, JPG ou WebP." });
+      const buf = Buffer.from(m[1], "base64");
+      if (buf.length > 5 * 1024 * 1024) return json(res, 413, { erro: "Imagem acima de 5 MB." });
+      const ext = tipoImagemReal(buf);
+      if (!ext) return json(res, 400, { erro: "Arquivo não é uma imagem PNG, JPG ou WebP válida." });
+      fs.mkdirSync(UPLOADS, { recursive: true });
+      const nome = crypto.randomBytes(12).toString("hex") + "." + ext;
+      fs.writeFileSync(path.join(UPLOADS, nome), buf);
+      return json(res, 201, { url: "/uploads/" + nome });
+    }
+
+    // ===== admin: autenticação =====
+    if (rota === "/api/admin/status" && metodo === "GET")
+      return json(res, 200, { configurado: !!db.admin, logado: ehAdmin, exigeToken: !db.admin });
     if (rota === "/api/admin/setup" && metodo === "POST") {
+      if (!rateLimit(req, "setup", 5, 3600e3)) return json(res, 429, { erro: "Muitas tentativas." });
       if (db.admin) return json(res, 409, { erro: "Admin já configurado. Faça login." });
       const b = await lerJSON(req);
-      const usuario = limparTexto(b.usuario, 40) || "admin";
-      if (!b.senha || String(b.senha).length < 8) return json(res, 400, { erro: "A senha precisa ter pelo menos 8 caracteres." });
-      const salt = crypto.randomBytes(16).toString("hex");
-      db.admin = { usuario, salt, hash: hashSenha(String(b.senha), salt) };
+      const tokenInstalacao = process.env.INSTALL_TOKEN || "";
+      if (!tokenInstalacao) return json(res, 503, { erro: "Defina INSTALL_TOKEN no servidor para criar o admin (ou ADMIN_USER/ADMIN_PASSWORD)." });
+      const okToken = String(b.token || "").length === tokenInstalacao.length &&
+        crypto.timingSafeEqual(Buffer.from(String(b.token)), Buffer.from(tokenInstalacao));
+      if (!okToken) return json(res, 403, { erro: "Token de instalação inválido." });
+      if (!senhaAdminForte(b.senha)) return json(res, 400, { erro: "Senha do admin: mínimo 12 caracteres, com letras e números." });
+      db.admin = { usuario: limparTexto(b.usuario, 40) || "admin", ...novoHash(String(b.senha)) };
       saveDB(db);
-      const token = novaSessao(usuario);
-      return json(res, 201, { ok: true }, { "Set-Cookie": `gr_sessao=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=43200` });
+      const token = novaSessao({ tipo: "admin", usuario: db.admin.usuario });
+      return json(res, 201, { ok: true }, { "Set-Cookie": cookieSessao(req, token) });
     }
     if (rota === "/api/admin/login" && metodo === "POST") {
+      if (!rateLimit(req, "login-admin", 10, 15 * 60e3)) return json(res, 429, { erro: "Muitas tentativas. Aguarde alguns minutos." });
       const b = await lerJSON(req);
       if (!db.admin) return json(res, 409, { erro: "Admin ainda não configurado." });
-      const ok = limparTexto(b.usuario, 40) === db.admin.usuario &&
-        crypto.timingSafeEqual(Buffer.from(hashSenha(String(b.senha || ""), db.admin.salt), "hex"), Buffer.from(db.admin.hash, "hex"));
-      if (!ok) return json(res, 401, { erro: "Usuário ou senha incorretos." });
-      const token = novaSessao(db.admin.usuario);
-      return json(res, 200, { ok: true }, { "Set-Cookie": `gr_sessao=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=43200` });
+      if (limparTexto(b.usuario, 40) !== db.admin.usuario || !confereSenha(b.senha, db.admin))
+        return json(res, 401, { erro: "Usuário ou senha incorretos." });
+      const token = novaSessao({ tipo: "admin", usuario: db.admin.usuario });
+      return json(res, 200, { ok: true }, { "Set-Cookie": cookieSessao(req, token) });
     }
     if (rota === "/api/admin/logout" && metodo === "POST") {
-      const m = (req.headers.cookie || "").match(/gr_sessao=([a-f0-9]+)/);
-      if (m) sessoes.delete(m[1]);
-      return json(res, 200, { ok: true }, { "Set-Cookie": "gr_sessao=; HttpOnly; Path=/; Max-Age=0" });
+      if (sessao) sessoes.delete(sessao.token);
+      return json(res, 200, { ok: true }, { "Set-Cookie": "gr_sessao=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0" });
     }
 
-    // ===== API admin (exige login) =====
+    // ===== admin: gestão =====
     if (rota.startsWith("/api/admin/")) {
-      if (!sessaoDoReq(req)) return json(res, 401, { erro: "Faça login para continuar." });
-
-      if (rota === "/api/admin/resumo" && metodo === "GET") {
-        return json(res, 200, {
-          imoveis: db.imoveis.length,
-          ativos: db.imoveis.filter((i) => i.status === "ativo").length,
-          leads: db.leads.length,
-          leadsNovos: db.leads.filter((l) => l.status === "novo").length,
-        });
-      }
+      if (!ehAdmin) return json(res, 401, { erro: "Faça login para continuar." });
+      if (rota === "/api/admin/resumo" && metodo === "GET") return json(res, 200, {
+        imoveis: db.imoveis.length, ativos: db.imoveis.filter((i) => i.status === "ativo").length,
+        leads: db.leads.length, leadsNovos: db.leads.filter((l) => l.status === "novo").length,
+        usuarios: db.usuarios.length,
+        pagamentosAguardando: db.pagamentos.filter((p) => p.status === "aguardando").length,
+        moderacao: db.imoveis.filter((i) => i.status === "pendente_moderacao").length,
+        receita: db.pagamentos.filter((p) => p.status === "confirmado").reduce((s, p) => s + p.valor, 0),
+        emailsNaFila: db.emailOutbox.filter((e) => e.status === "aguardando_envio").length,
+      });
       if (rota === "/api/admin/imoveis" && metodo === "GET") return json(res, 200, db.imoveis);
       if (rota === "/api/admin/imoveis" && metodo === "POST") {
         const imovel = validarImovel(await lerJSON(req));
         if (!imovel.titulo) return json(res, 400, { erro: "Informe o título do imóvel." });
         if (db.imoveis.some((i) => i.id === imovel.id)) return json(res, 409, { erro: "Já existe imóvel com esse código." });
-        db.imoveis.unshift(imovel); saveDB(db);
-        return json(res, 201, imovel);
+        db.imoveis.unshift(imovel); saveDB(db); return json(res, 201, imovel);
       }
       const mImovel = rota.match(/^\/api\/admin\/imoveis\/(.+)$/);
       if (mImovel && metodo === "PUT") {
         const idx = db.imoveis.findIndex((i) => i.id === decodeURIComponent(mImovel[1]));
         if (idx < 0) return json(res, 404, { erro: "Imóvel não encontrado." });
         db.imoveis[idx] = validarImovel(await lerJSON(req), db.imoveis[idx]);
-        saveDB(db);
-        return json(res, 200, db.imoveis[idx]);
+        saveDB(db); return json(res, 200, db.imoveis[idx]);
       }
       if (mImovel && metodo === "DELETE") {
         const antes = db.imoveis.length;
         db.imoveis = db.imoveis.filter((i) => i.id !== decodeURIComponent(mImovel[1]));
         if (db.imoveis.length === antes) return json(res, 404, { erro: "Imóvel não encontrado." });
-        saveDB(db);
-        return json(res, 200, { ok: true });
+        saveDB(db); return json(res, 200, { ok: true });
       }
-      if (rota === "/api/admin/upload" && metodo === "POST") {
-        const b = await lerJSON(req); // { nome, dadosBase64 }
-        const m = String(b.dadosBase64 || "").match(/^data:image\/(png|jpe?g|webp);base64,(.+)$/);
-        if (!m) return json(res, 400, { erro: "Envie uma imagem PNG, JPG ou WebP." });
-        fs.mkdirSync(UPLOADS, { recursive: true });
-        const ext = m[1] === "jpeg" ? "jpg" : m[1];
-        const nome = Date.now().toString(36) + "-" + crypto.randomBytes(4).toString("hex") + "." + ext;
-        fs.writeFileSync(path.join(UPLOADS, nome), Buffer.from(m[2], "base64"));
-        return json(res, 201, { url: "/uploads/" + nome });
+      // moderação
+      const mMod = rota.match(/^\/api\/admin\/moderacao\/(.+)\/(aprovar|rejeitar)$/);
+      if (mMod && metodo === "POST") {
+        const i = db.imoveis.find((x) => x.id === decodeURIComponent(mMod[1]));
+        if (!i) return json(res, 404, { erro: "Imóvel não encontrado." });
+        i.status = mMod[2] === "aprovar" ? "ativo" : "rejeitado";
+        if (i.status === "ativo") {
+          const dono = db.usuarios.find((u) => u.id === i.anuncianteId);
+          enfileirarEmail(i.finalidade === "aluguel" ? "novo-aluguel" : "imovel-venda", varsImovel(i, dono || {}));
+          if (i.destaque) enfileirarEmail("destaque", varsImovel(i, dono || {}));
+        }
+        saveDB(db); return json(res, 200, i);
       }
+      // pagamentos
+      if (rota === "/api/admin/pagamentos" && metodo === "GET")
+        return json(res, 200, db.pagamentos.map((p) => ({ ...p, imovelTitulo: db.imoveis.find((i) => i.id === p.imovelId)?.titulo || p.imovelId, usuarioNome: db.usuarios.find((u) => u.id === p.usuarioId)?.nome || "" })));
+      const mPag = rota.match(/^\/api\/admin\/pagamentos\/(.+)\/(confirmar|recusar|isentar)$/);
+      if (mPag && metodo === "POST") {
+        const p = db.pagamentos.find((x) => x.id === decodeURIComponent(mPag[1]));
+        if (!p) return json(res, 404, { erro: "Pagamento não encontrado." });
+        const i = db.imoveis.find((x) => x.id === p.imovelId);
+        if (mPag[2] === "confirmar") { p.status = "confirmado"; if (i?.status === "aguardando_pagamento") i.status = "pendente_moderacao"; }
+        if (mPag[2] === "isentar") { p.status = "isento"; if (i?.status === "aguardando_pagamento") i.status = "pendente_moderacao"; }
+        if (mPag[2] === "recusar") p.status = "recusado";
+        p.resolvidoEm = new Date().toISOString();
+        saveDB(db); return json(res, 200, p);
+      }
+      // usuários
+      if (rota === "/api/admin/usuarios" && metodo === "GET") return json(res, 200, db.usuarios.map(usuarioPublico));
+      const mUsu = rota.match(/^\/api\/admin\/usuarios\/(.+)$/);
+      if (mUsu && metodo === "PUT") {
+        const u = db.usuarios.find((x) => x.id === decodeURIComponent(mUsu[1]));
+        if (!u) return json(res, 404, { erro: "Usuário não encontrado." });
+        const b = await lerJSON(req);
+        if (b.ativo !== undefined) u.ativo = !!b.ativo;
+        if (b.isento !== undefined) u.isento = !!b.isento;
+        saveDB(db); return json(res, 200, usuarioPublico(u));
+      }
+      // carrossel
+      if (rota === "/api/admin/carrossel" && metodo === "GET") return json(res, 200, db.carrossel);
+      if (rota === "/api/admin/carrossel" && metodo === "POST") {
+        const b = await lerJSON(req);
+        const item = { id: idNovo("C-"), foto: limparTexto(b.foto, 600), titulo: limparTexto(b.titulo, 140), texto: limparTexto(b.texto, 300), link: limparTexto(b.link, 300) || "#/imoveis", ordem: numero(b.ordem), visivel: b.visivel !== false };
+        db.carrossel.push(item); saveDB(db); return json(res, 201, item);
+      }
+      const mCar = rota.match(/^\/api\/admin\/carrossel\/(.+)$/);
+      if (mCar && metodo === "PUT") {
+        const item = db.carrossel.find((c) => c.id === decodeURIComponent(mCar[1]));
+        if (!item) return json(res, 404, { erro: "Slide não encontrado." });
+        const b = await lerJSON(req);
+        for (const campo of ["foto", "titulo", "texto", "link"]) if (b[campo] !== undefined) item[campo] = limparTexto(b[campo], 600);
+        if (b.ordem !== undefined) item.ordem = numero(b.ordem);
+        if (b.visivel !== undefined) item.visivel = !!b.visivel;
+        saveDB(db); return json(res, 200, item);
+      }
+      if (mCar && metodo === "DELETE") {
+        db.carrossel = db.carrossel.filter((c) => c.id !== decodeURIComponent(mCar[1]));
+        saveDB(db); return json(res, 200, { ok: true });
+      }
+      // e-mails
+      if (rota === "/api/admin/emails/templates" && metodo === "GET") return json(res, 200, db.emailTemplates);
+      const mTpl = rota.match(/^\/api\/admin\/emails\/templates\/(.+)$/);
+      if (mTpl && metodo === "PUT") {
+        const t = db.emailTemplates.find((x) => x.id === decodeURIComponent(mTpl[1]));
+        if (!t) return json(res, 404, { erro: "Template não encontrado." });
+        const b = await lerJSON(req);
+        if (b.assunto !== undefined) t.assunto = limparTexto(b.assunto, 200);
+        if (b.corpo !== undefined) t.corpo = limparTexto(b.corpo, 4000);
+        if (b.ativo !== undefined) t.ativo = !!b.ativo;
+        saveDB(db); return json(res, 200, t);
+      }
+      if (rota === "/api/admin/emails/outbox" && metodo === "GET") return json(res, 200, db.emailOutbox.slice(0, 200));
+      // leads
       if (rota === "/api/admin/leads" && metodo === "GET") return json(res, 200, db.leads);
       const mLead = rota.match(/^\/api\/admin\/leads\/(.+)$/);
       if (mLead && metodo === "PUT") {
         const lead = db.leads.find((l) => l.id === decodeURIComponent(mLead[1]));
         if (!lead) return json(res, 404, { erro: "Lead não encontrado." });
         const b = await lerJSON(req);
-        if (["novo", "contatado", "fechado"].includes(b.status)) lead.status = b.status;
-        saveDB(db);
-        return json(res, 200, lead);
+        if (["novo", "contatado", "qualificado", "visita", "proposta", "fechado", "perdido"].includes(b.status)) lead.status = b.status;
+        saveDB(db); return json(res, 200, lead);
       }
       if (mLead && metodo === "DELETE") {
         db.leads = db.leads.filter((l) => l.id !== decodeURIComponent(mLead[1]));
-        saveDB(db);
-        return json(res, 200, { ok: true });
+        saveDB(db); return json(res, 200, { ok: true });
       }
+      // config / senha
       if (rota === "/api/admin/config" && metodo === "GET") return json(res, 200, db.config);
       if (rota === "/api/admin/config" && metodo === "PUT") {
         const b = await lerJSON(req);
-        for (const campo of ["nome", "whatsapp", "whatsappExibicao", "email", "cidade", "heroTitulo", "heroSubtitulo"]) {
-          if (b[campo] !== undefined) db.config[campo] = limparTexto(b[campo], 400);
+        for (const campo of Object.keys(CONFIG_PADRAO)) {
+          if (b[campo] === undefined) continue;
+          if (campo === "taxaPublicacao" || campo === "carrosselVelocidade") db.config[campo] = numero(b[campo]);
+          else if (campo === "carrosselAtivo") db.config[campo] = !!b[campo];
+          else db.config[campo] = limparTexto(b[campo], campo === "casaPropriaTexto" ? 4000 : 600);
         }
         db.config.whatsapp = db.config.whatsapp.replace(/\D/g, "");
-        saveDB(db);
-        return json(res, 200, db.config);
+        saveDB(db); return json(res, 200, db.config);
       }
       if (rota === "/api/admin/senha" && metodo === "POST") {
         const b = await lerJSON(req);
-        const ok = crypto.timingSafeEqual(Buffer.from(hashSenha(String(b.atual || ""), db.admin.salt), "hex"), Buffer.from(db.admin.hash, "hex"));
-        if (!ok) return json(res, 401, { erro: "Senha atual incorreta." });
-        if (!b.nova || String(b.nova).length < 8) return json(res, 400, { erro: "A nova senha precisa ter pelo menos 8 caracteres." });
-        const salt = crypto.randomBytes(16).toString("hex");
-        db.admin = { ...db.admin, salt, hash: hashSenha(String(b.nova), salt) };
+        if (!confereSenha(b.atual, db.admin)) return json(res, 401, { erro: "Senha atual incorreta." });
+        if (!senhaAdminForte(b.nova)) return json(res, 400, { erro: "Nova senha: mínimo 12 caracteres, com letras e números." });
+        db.admin = { ...db.admin, ...novoHash(String(b.nova)) };
         saveDB(db);
-        return json(res, 200, { ok: true });
+        for (const [token, s] of sessoes) if (s.tipo === "admin") sessoes.delete(token); // revoga todas
+        return json(res, 200, { ok: true, relogin: true }, { "Set-Cookie": "gr_sessao=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0" });
       }
       return json(res, 404, { erro: "Rota não encontrada." });
     }
 
-    // ===== arquivos estáticos =====
-    if (metodo !== "GET") { res.writeHead(405); return res.end("Método não permitido"); }
-    if (rota === "/" ) return servirArquivo(res, path.join(ROOT, "index.html"));
-    if (rota === "/admin") return servirArquivo(res, path.join(ROOT, "admin.html"));
-    const caminho = path.normalize(path.join(ROOT, rota));
-    if (!caminho.startsWith(ROOT) || caminho.includes(`${path.sep}data${path.sep}`) || caminho.endsWith("server.js")) {
-      res.writeHead(403); return res.end("Acesso negado");
+    // ===== SEO básico =====
+    if (rota === "/robots.txt" && metodo === "GET") {
+      cabecalhosSeguranca(res); res.writeHead(200, { "Content-Type": "text/plain" });
+      return res.end("User-agent: *\nAllow: /\nDisallow: /admin\nSitemap: /sitemap.xml\n");
     }
-    return servirArquivo(res, caminho);
+    if (rota === "/sitemap.xml" && metodo === "GET") {
+      const base = process.env.SITE_URL || "";
+      const urls = ["/", ...db.imoveis.filter((i) => i.status === "ativo").map((i) => "/#/imovel/" + encodeURIComponent(i.id))];
+      cabecalhosSeguranca(res); res.writeHead(200, { "Content-Type": "application/xml" });
+      return res.end(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${base}${u}</loc></url>`).join("")}</urlset>`);
+    }
+
+    // ===== estáticos (lista branca) =====
+    if (metodo !== "GET") { cabecalhosSeguranca(res); res.writeHead(405); return res.end("Método não permitido"); }
+    if (rota === "/") return servirArquivo(req, res, path.join(ROOT, "index.html"));
+    if (rota === "/admin") return servirArquivo(req, res, path.join(ROOT, "admin.html"));
+    const permitido = /^\/(css|js|assets)\/[A-Za-z0-9._-]+$/.test(rota) ||
+      /^\/uploads\/[A-Za-z0-9._-]+\.(jpg|jpeg|png|webp)$/i.test(rota);
+    if (!permitido) { cabecalhosSeguranca(res); res.writeHead(404); return res.end("Não encontrado"); }
+    const caminho = path.normalize(path.join(ROOT, rota));
+    if (!caminho.startsWith(ROOT + path.sep)) { cabecalhosSeguranca(res); res.writeHead(403); return res.end("Acesso negado"); }
+    return servirArquivo(req, res, caminho);
   } catch (e) {
-    return json(res, 500, { erro: "Erro interno: " + e.message });
+    console.error(e);
+    return json(res, 500, { erro: "Erro interno. Tente novamente." });
   }
 });
 
 server.listen(PORT, () => {
-  console.log(`Portal Grupo Reis rodando em http://localhost:${PORT}`);
-  console.log(`Painel administrativo em http://localhost:${PORT}/admin`);
-  if (!db.admin) console.log("Admin ainda não configurado: abra /admin para criar o acesso (primeiro acesso).");
+  console.log(`Portal Grupo Reis em http://localhost:${PORT} | admin em /admin`);
+  if (!db.admin) console.log("Admin não configurado: defina INSTALL_TOKEN e crie o acesso em /admin.");
 });

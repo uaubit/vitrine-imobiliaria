@@ -1,387 +1,436 @@
-// Portal Grupo Reis — site público (busca dados da API do server.js;
-// se a API não responder, usa os imóveis de exemplo de js/data.js)
+// Portal Grupo Reis — site público
 const app = document.getElementById("app");
-let IMOVEIS_ATUAIS = typeof IMOVEIS !== "undefined" ? IMOVEIS : [];
+let IMOVEIS_ATUAIS = [];
 let CONFIG = typeof EMPRESA !== "undefined" ? { ...EMPRESA } : {};
+let EU = null;
 const favoritos = new Set(JSON.parse(localStorage.getItem("gr_favoritos") || "[]"));
-
-const fmtPreco = (i) =>
-  i.preco.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 }) +
-  (i.finalidade === "aluguel" ? " <small>/mês</small>" : "");
+const fmtPreco = (i) => Number(i.preco || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 }) + (i.finalidade === "aluguel" ? " <small>/mês</small>" : "");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const whatsLink = (texto) => `https://wa.me/${CONFIG.whatsapp || "558005900466"}?text=${encodeURIComponent(texto)}`;
+const whatsLink = (t) => `https://wa.me/${CONFIG.whatsapp || "558005900466"}?text=${encodeURIComponent(t)}`;
 const ROTULO_TIPO = { casa: "Casa", apartamento: "Apartamento", lote: "Lote", loja: "Loja", cobertura: "Cobertura" };
+const fotoDe = (i) => (i.fotos && i.fotos[0]) || i.foto || "";
+const youtubeId = (u) => (String(u || "").match(/(?:v=|youtu\.be\/|embed\/)([\w-]{6,})/) || [])[1] || "";
 
-document.getElementById("menuBtn").addEventListener("click", () =>
-  document.getElementById("menu").classList.toggle("aberto"));
-document.getElementById("menu").addEventListener("click", () =>
-  document.getElementById("menu").classList.remove("aberto"));
+document.getElementById("menuBtn").addEventListener("click", () => document.getElementById("menu").classList.toggle("aberto"));
+document.getElementById("menu").addEventListener("click", () => document.getElementById("menu").classList.remove("aberto"));
+if (!localStorage.getItem("gr_cookie_ok")) document.getElementById("cookieAviso").style.display = "flex";
+document.getElementById("cookieOk").addEventListener("click", () => { localStorage.setItem("gr_cookie_ok", "1"); document.getElementById("cookieAviso").style.display = "none"; });
+
+async function api(rota, opcoes = {}) {
+  const r = await fetch(rota, { headers: { "Content-Type": "application/json" }, ...opcoes });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.erro || "Erro " + r.status);
+  return d;
+}
+async function recarregar() {
+  const [imoveis, config, eu] = await Promise.all([api("/api/imoveis"), api("/api/config"), api("/api/eu")]);
+  IMOVEIS_ATUAIS = imoveis; CONFIG = { ...CONFIG, ...config }; EU = eu.usuario;
+  const link = document.getElementById("linkEntrar");
+  link.textContent = EU ? "Olá, " + EU.nome.split(" ")[0] + " (sair)" : "Entrar / Cadastrar";
+  link.href = EU ? "#/sair" : "#/entrar";
+}
 
 function cardImovel(i) {
-  const selo = i.status === "vendido" ? "Vendido" : i.status === "alugado" ? "Alugado"
-    : i.finalidade === "venda" ? "À venda" : "Para alugar";
-  const detalhes = [
-    i.quartos ? `🛏️ ${i.quartos} quartos` : "",
-    i.banheiros ? `🚿 ${i.banheiros} banh.` : "",
-    i.vagas ? `🚗 ${i.vagas} vagas` : "",
-    i.area ? `📐 ${i.area} m²` : "",
-  ].filter(Boolean).join("");
-  return `
-  <article class="card">
-    <div class="card-foto">
-      <a href="#/imovel/${encodeURIComponent(i.id)}"><img src="${esc(i.foto)}" alt="${esc(i.titulo)}" loading="lazy"></a>
-      <span class="selo ${i.finalidade === "aluguel" && i.status === "ativo" ? "aluguel" : ""}">${selo}</span>
-      <button class="fav ${favoritos.has(i.id) ? "ativo" : ""}" data-fav="${esc(i.id)}" aria-label="Favoritar">${favoritos.has(i.id) ? "♥" : "♡"}</button>
-    </div>
-    <div class="card-corpo">
-      <div class="card-preco">${fmtPreco(i)}</div>
+  const selo = i.exemplo ? "Imóvel de exemplo" : i.status === "vendido" ? "Vendido" : i.status === "alugado" ? "Alugado" : i.finalidade === "venda" ? "À venda" : "Para alugar";
+  const detalhes = [i.quartos ? `🛏️ ${i.quartos} quartos` : "", i.banheiros ? `🚿 ${i.banheiros} banh.` : "", i.vagas ? `🚗 ${i.vagas} vagas` : "", i.area ? `📐 ${i.area} m²` : ""].filter(Boolean).join("");
+  return `<article class="card">
+    <div class="card-foto"><a href="#/imovel/${encodeURIComponent(i.id)}"><img src="${esc(fotoDe(i))}" alt="${esc(i.titulo)}" loading="lazy"></a>
+      <span class="selo ${i.finalidade === "aluguel" && !i.exemplo ? "aluguel" : ""}">${selo}</span>
+      <button class="fav ${favoritos.has(i.id) ? "ativo" : ""}" data-fav="${esc(i.id)}" aria-label="Favoritar">${favoritos.has(i.id) ? "♥" : "♡"}</button></div>
+    <div class="card-corpo"><div class="card-preco">${fmtPreco(i)}</div>
       <a class="card-titulo" href="#/imovel/${encodeURIComponent(i.id)}">${esc(i.titulo)}</a>
       <div class="card-local">📍 ${esc(i.bairro)} · ${esc(i.cidade)} — ${ROTULO_TIPO[i.tipo] || esc(i.tipo)} · Cód. ${esc(i.id)}</div>
-      <div class="card-detalhes">${detalhes}</div>
-    </div>
-    <a class="btn btn-contorno" href="#/imovel/${encodeURIComponent(i.id)}">Ver detalhes</a>
-  </article>`;
+      ${detalhes ? `<div class="card-detalhes">${detalhes}</div>` : ""}</div>
+    <a class="btn btn-contorno" href="#/imovel/${encodeURIComponent(i.id)}">Ver detalhes</a></article>`;
 }
-
 function ligarFavoritos() {
-  document.querySelectorAll("[data-fav]").forEach((b) =>
-    b.addEventListener("click", () => {
-      const id = b.dataset.fav;
-      favoritos.has(id) ? favoritos.delete(id) : favoritos.add(id);
-      localStorage.setItem("gr_favoritos", JSON.stringify([...favoritos]));
-      b.classList.toggle("ativo", favoritos.has(id));
-      b.textContent = favoritos.has(id) ? "♥" : "♡";
-    }));
+  document.querySelectorAll("[data-fav]").forEach((b) => b.addEventListener("click", () => {
+    favoritos.has(b.dataset.fav) ? favoritos.delete(b.dataset.fav) : favoritos.add(b.dataset.fav);
+    localStorage.setItem("gr_favoritos", JSON.stringify([...favoritos]));
+    b.classList.toggle("ativo", favoritos.has(b.dataset.fav));
+    b.textContent = favoritos.has(b.dataset.fav) ? "♥" : "♡";
+  }));
 }
+const opcoesCidades = () => [...new Set(IMOVEIS_ATUAIS.map((i) => i.cidade))].sort();
 
-function opcoesCidades() {
-  return [...new Set(IMOVEIS_ATUAIS.map((i) => i.cidade))].sort();
-}
-
+// Busca simples: cidade/bairro/palavra-chave, tipo, comprar/alugar.
 function formBusca(finalidade = "venda") {
-  return `
-  <form class="busca" id="formBusca">
+  return `<form class="busca" id="formBusca">
     <div class="abas">
       <button type="button" class="aba ${finalidade === "venda" ? "ativa" : ""}" data-fin="venda">Comprar</button>
       <button type="button" class="aba ${finalidade === "aluguel" ? "ativa" : ""}" data-fin="aluguel">Alugar</button>
     </div>
     <input type="hidden" name="finalidade" value="${finalidade}">
     <div class="busca-grade">
-      <div class="campo"><label>Bairro ou palavra-chave</label><input name="q" placeholder="Ex.: Buritis, Savassi, lote..."></div>
-      <div class="campo"><label>Tipo</label><select name="tipo">
-        <option value="">Todos</option><option value="casa">Casa</option><option value="apartamento">Apartamento</option>
-        <option value="lote">Lote</option><option value="loja">Loja</option><option value="cobertura">Cobertura</option></select></div>
-      <div class="campo"><label>Cidade</label><select name="cidade"><option value="">Todas</option>
-        ${opcoesCidades().map((c) => `<option>${esc(c)}</option>`).join("")}</select></div>
-      <div class="campo"><label>Preço até (R$)</label><input name="precoMax" type="number" min="0" placeholder="Sem limite"></div>
+      <div class="campo"><label>Cidade, bairro ou palavra-chave</label><input name="q" placeholder="Ex.: Buritis, Savassi, Contagem..."></div>
+      <div class="campo"><label>Tipo</label><select name="tipo"><option value="">Todos</option>${Object.entries(ROTULO_TIPO).map(([v, r]) => `<option value="${v}">${r}</option>`).join("")}</select></div>
       <button class="btn" type="submit">Buscar 🔍</button>
-    </div>
-  </form>`;
+    </div></form>`;
 }
 function ligarBusca() {
   const form = document.getElementById("formBusca");
   if (!form) return;
-  form.querySelectorAll(".aba").forEach((aba) =>
-    aba.addEventListener("click", () => {
-      form.querySelectorAll(".aba").forEach((a) => a.classList.remove("ativa"));
-      aba.classList.add("ativa");
-      form.finalidade.value = aba.dataset.fin;
-    }));
-  form.addEventListener("submit", (e) => {
-    e.preventDefault();
-    const p = new URLSearchParams(new FormData(form));
-    location.hash = "#/imoveis?" + p.toString();
-  });
+  form.querySelectorAll(".aba").forEach((aba) => aba.addEventListener("click", () => {
+    form.querySelectorAll(".aba").forEach((a) => a.classList.remove("ativa"));
+    aba.classList.add("ativa"); form.finalidade.value = aba.dataset.fin;
+  }));
+  form.addEventListener("submit", (e) => { e.preventDefault(); location.hash = "#/imoveis?" + new URLSearchParams(new FormData(form)); });
 }
 
-// ---------------- páginas ----------------
+// Carrossel animado do cabeçalho (administrável no painel)
+let carrosselTimer = null;
+function carrosselHTML() {
+  const slides = CONFIG.carrosselAtivo === false ? [] : (CONFIG.carrossel || []);
+  if (!slides.length) return `<section class="hero"><h1>${esc(CONFIG.heroTitulo || "")}</h1><p>${esc(CONFIG.heroSubtitulo || "")}</p></section>`;
+  return `<section class="carrossel" id="carrossel" aria-label="Destaques">
+    <div class="carrossel-trilho">${slides.map((s) => `
+      <div class="carrossel-slide" style="background-image:linear-gradient(rgba(11,11,13,.45),rgba(11,11,13,.82)),url('${esc(s.foto)}')">
+        <div class="carrossel-texto"><h1>${esc(s.titulo)}</h1><p>${esc(s.texto)}</p>
+        <a class="btn" href="${esc(s.link || "#/imoveis")}">Ver mais</a></div>
+      </div>`).join("")}</div>
+    <button class="carrossel-seta esq" id="carAnt" aria-label="Anterior">‹</button>
+    <button class="carrossel-seta dir" id="carProx" aria-label="Próximo">›</button>
+    <div class="carrossel-pontos">${slides.map((_, n) => `<button data-slide="${n}" aria-label="Slide ${n + 1}"></button>`).join("")}</div>
+    <button class="carrossel-pausa" id="carPausa">Pausar</button>
+    <div class="carrossel-progresso"><span id="carBarra"></span></div>
+  </section>`;
+}
+function ligarCarrossel() {
+  const el = document.getElementById("carrossel");
+  clearInterval(carrosselTimer);
+  if (!el) return;
+  const trilho = el.querySelector(".carrossel-trilho");
+  const pontos = [...el.querySelectorAll("[data-slide]")];
+  const total = pontos.length;
+  let atual = 0, pausado = false;
+  const velocidade = Math.max(2, Number(CONFIG.carrosselVelocidade) || 5) * 1000;
+  const mostrar = (n) => {
+    atual = (n + total) % total;
+    trilho.style.transform = `translateX(-${atual * 100}%)`;
+    pontos.forEach((p, i) => p.classList.toggle("ativo", i === atual));
+    const barra = document.getElementById("carBarra");
+    barra.style.transition = "none"; barra.style.width = "0";
+    requestAnimationFrame(() => { barra.style.transition = `width ${velocidade}ms linear`; barra.style.width = pausado ? "0" : "100%"; });
+  };
+  const rodar = () => { clearInterval(carrosselTimer); if (!pausado && total > 1) carrosselTimer = setInterval(() => mostrar(atual + 1), velocidade); };
+  document.getElementById("carAnt").addEventListener("click", () => { mostrar(atual - 1); rodar(); });
+  document.getElementById("carProx").addEventListener("click", () => { mostrar(atual + 1); rodar(); });
+  pontos.forEach((p) => p.addEventListener("click", () => { mostrar(Number(p.dataset.slide)); rodar(); }));
+  document.getElementById("carPausa").addEventListener("click", (e) => { pausado = !pausado; e.target.textContent = pausado ? "Continuar" : "Pausar"; mostrar(atual); rodar(); });
+  let inicioX = null;
+  el.addEventListener("touchstart", (e) => inicioX = e.touches[0].clientX, { passive: true });
+  el.addEventListener("touchend", (e) => { if (inicioX === null) return; const d = e.changedTouches[0].clientX - inicioX; if (Math.abs(d) > 40) { mostrar(atual + (d < 0 ? 1 : -1)); rodar(); } inicioX = null; }, { passive: true });
+  mostrar(0); rodar();
+}
+
 function paginaHome() {
   const destaques = IMOVEIS_ATUAIS.filter((i) => i.destaque && i.status === "ativo").slice(0, 6);
-  app.innerHTML = `
-  <section class="hero">
-    <h1>${esc(CONFIG.heroTitulo || "Seu próximo imóvel em Belo Horizonte e região")}</h1>
-    <p>${esc(CONFIG.heroSubtitulo || "")}</p>
-    ${formBusca()}
-  </section>
-
-  <section class="secao">
-    <h2>Imóveis em <em>destaque</em></h2>
-    <p class="sub">Selecionados pela equipe do Grupo Reis. Fale com a gente no WhatsApp para agendar uma visita.</p>
+  app.innerHTML = `${carrosselHTML()}
+  <section class="secao" style="padding-top:28px">${formBusca()}</section>
+  <section class="secao"><h2>Imóveis em <em>destaque</em></h2>
+    <p class="sub">Selecionados pela equipe do Grupo Reis. Cadastre-se gratuitamente para ver fotos, descrição completa e vídeo de cada imóvel.</p>
     <div class="grade">${destaques.map(cardImovel).join("") || "<p>Nenhum imóvel em destaque no momento.</p>"}</div>
-    <p style="text-align:center;margin-top:34px"><a class="btn" href="#/imoveis">Ver todos os imóveis</a></p>
-  </section>
-
-  <section class="secao">
-    <h2>Nossos <em>serviços</em></h2>
-    <p class="sub">Cuidamos do seu imóvel e do seu sonho da casa própria, do anúncio à entrega das chaves.</p>
+    <p style="text-align:center;margin-top:34px"><a class="btn" href="#/imoveis">Ver todos os imóveis</a></p></section>
+  <section class="secao"><h2>Nossos <em>serviços</em></h2>
+    <p class="sub">Cuidamos do seu imóvel do anúncio à entrega das chaves.</p>
     <div class="servicos">
-      <div class="servico"><div class="icone">🔑</div><h3>Administração de aluguéis</h3>
-        <p>Anúncio, seleção de inquilinos, contrato, cobrança e repasse organizados. Garantia por caução ou seguro-fiança — sem fiador.</p>
-        <a href="#/servicos">Saiba mais →</a></div>
-      <div class="servico"><div class="icone">🏡</div><h3>Venda de imóveis e lotes</h3>
-        <p>Avaliação, divulgação e negociação de casas, apartamentos, lojas e lotes em Belo Horizonte e região metropolitana.</p>
-        <a href="#/imoveis?finalidade=venda">Ver imóveis à venda →</a></div>
-      <div class="servico"><div class="icone">🏗️</div><h3>Casa IPS — modelo inovado</h3>
-        <p>Construção rápida e eficiente no seu lote, com modelos de 2 e 3 quartos. Tecnologia, conforto e economia.</p>
-        <a href="#/casa-ips">Conhecer os modelos →</a></div>
-      <div class="servico"><div class="icone">🤝</div><h3>Grupo da Casa Própria</h3>
-        <p>Formação de grupo para conquistar a casa própria com parcelas a partir de R$ 300/mês. Condições confirmadas por escrito antes da assinatura.</p>
-        <a href="#/grupo-casa-propria">Como funciona →</a></div>
-    </div>
-  </section>
-
-  <section class="faixa"><div class="secao">
-    <img src="https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1000&q=80" alt="Casa IPS modelo inovado">
-    <div class="texto">
-      <h2>Casa IPS, <em>modelo inovado</em></h2>
-      <p class="sub" style="margin-bottom:0">Você tem o lote, a gente constrói. Modelos de 57,60 m² (2 quartos) e 77,76 m² (3 quartos), com montagem rápida e alto conforto térmico.</p>
-      <ul>
-        <li>Construção muito mais rápida que a alvenaria tradicional</li>
-        <li>Isolamento térmico e acústico superior</li>
-        <li>Obra limpa, com menos desperdício</li>
-      </ul>
-      <a class="btn" href="#/casa-ips">Quero conhecer</a>
-      <a class="btn btn-verde" target="_blank" rel="noopener" href="${whatsLink("Olá! Quero saber mais sobre a casa IPS, modelo inovado.")}">Falar no WhatsApp</a>
-    </div>
-  </div></section>`;
-  ligarBusca(); ligarFavoritos();
+      <div class="servico"><div class="icone">🔑</div><h3>Administração de aluguéis</h3><p>Anúncio, seleção de inquilinos, contrato, cobrança e repasse organizados. Garantia por caução ou seguro-fiança — sem fiador.</p><a href="#/servicos">Saiba mais →</a></div>
+      <div class="servico"><div class="icone">🏡</div><h3>Venda de imóveis e lotes</h3><p>Avaliação, divulgação e negociação de casas, apartamentos, lojas e lotes em Belo Horizonte e região.</p><a href="#/imoveis?finalidade=venda">Ver imóveis à venda →</a></div>
+      <div class="servico"><div class="icone">📣</div><h3>Anuncie no portal</h3><p>Corretores e imobiliárias publicam seus imóveis por apenas R$ ${Number(CONFIG.taxaPublicacao || 9.9).toFixed(2).replace(".", ",")} por anúncio, via Pix.</p><a href="#/anuncie">Anunciar agora →</a></div>
+    </div></section>`;
+  ligarCarrossel(); ligarBusca(); ligarFavoritos();
 }
 
 function paginaImoveis(params) {
-  const f = {
-    finalidade: params.get("finalidade") || "",
-    q: (params.get("q") || "").toLowerCase(),
-    tipo: params.get("tipo") || "",
-    cidade: params.get("cidade") || "",
-    precoMax: Number(params.get("precoMax")) || 0,
-    quartos: Number(params.get("quartos")) || 0,
-    ordem: params.get("ordem") || "recentes",
-  };
-  let lista = IMOVEIS_ATUAIS.filter((i) =>
-    (!f.finalidade || i.finalidade === f.finalidade) &&
-    (!f.tipo || i.tipo === f.tipo) &&
-    (!f.cidade || i.cidade === f.cidade) &&
-    (!f.precoMax || i.preco <= f.precoMax) &&
-    (!f.quartos || i.quartos >= f.quartos) &&
+  const f = { finalidade: params.get("finalidade") || "", q: (params.get("q") || "").toLowerCase(), tipo: params.get("tipo") || "", ordem: params.get("ordem") || "recentes" };
+  let lista = IMOVEIS_ATUAIS.filter((i) => (!f.finalidade || i.finalidade === f.finalidade) && (!f.tipo || i.tipo === f.tipo) &&
     (!f.q || `${i.titulo} ${i.bairro} ${i.cidade} ${i.tipo}`.toLowerCase().includes(f.q)));
   if (f.ordem === "menor") lista.sort((a, b) => a.preco - b.preco);
   if (f.ordem === "maior") lista.sort((a, b) => b.preco - a.preco);
-  if (f.ordem === "area") lista.sort((a, b) => b.area - a.area);
-
-  const sel = (v, atual) => v === atual ? "selected" : "";
-  app.innerHTML = `
-  <section class="secao">
+  const sel = (v, a) => v === a ? "selected" : "";
+  app.innerHTML = `<section class="secao">
     <h2>Imóveis <em>${f.finalidade === "aluguel" ? "para alugar" : f.finalidade === "venda" ? "à venda" : "disponíveis"}</em></h2>
-    <p class="sub">Belo Horizonte e região metropolitana. Não achou o que procura? Chama a gente no WhatsApp que procuramos para você.</p>
+    <p class="sub">Belo Horizonte e região metropolitana. Não achou? Chama no WhatsApp que procuramos para você.</p>
     <form class="filtros" id="formFiltros"><div class="filtros-grade">
-      <div class="campo"><label>Buscar</label><input name="q" value="${esc(params.get("q") || "")}" placeholder="Bairro, título..."></div>
+      <div class="campo"><label>Buscar</label><input name="q" value="${esc(params.get("q") || "")}" placeholder="Cidade, bairro, palavra-chave..."></div>
       <div class="campo"><label>Finalidade</label><select name="finalidade">
         <option value="" ${sel("", f.finalidade)}>Comprar e alugar</option>
         <option value="venda" ${sel("venda", f.finalidade)}>Comprar</option>
         <option value="aluguel" ${sel("aluguel", f.finalidade)}>Alugar</option></select></div>
-      <div class="campo"><label>Tipo</label><select name="tipo">
-        <option value="" ${sel("", f.tipo)}>Todos</option>
+      <div class="campo"><label>Tipo</label><select name="tipo"><option value="" ${sel("", f.tipo)}>Todos</option>
         ${Object.entries(ROTULO_TIPO).map(([v, r]) => `<option value="${v}" ${sel(v, f.tipo)}>${r}</option>`).join("")}</select></div>
-      <div class="campo"><label>Cidade</label><select name="cidade"><option value="">Todas</option>
-        ${opcoesCidades().map((c) => `<option ${sel(c, f.cidade)}>${esc(c)}</option>`).join("")}</select></div>
       <div class="campo"><label>Ordenar</label><select name="ordem">
         <option value="recentes" ${sel("recentes", f.ordem)}>Mais recentes</option>
         <option value="menor" ${sel("menor", f.ordem)}>Menor preço</option>
-        <option value="maior" ${sel("maior", f.ordem)}>Maior preço</option>
-        <option value="area" ${sel("area", f.ordem)}>Maior área</option></select></div>
-      <div class="campo"><label>Preço até (R$)</label><input name="precoMax" type="number" min="0" value="${esc(params.get("precoMax") || "")}" placeholder="Sem limite"></div>
-      <div class="campo"><label>Quartos (mín.)</label><select name="quartos">
-        <option value="0">Qualquer</option>
-        ${[1, 2, 3, 4].map((n) => `<option value="${n}" ${f.quartos === n ? "selected" : ""}>${n}+</option>`).join("")}</select></div>
-      <div class="campo" style="align-self:end"><button class="btn" type="submit" style="width:100%">Filtrar</button></div>
+        <option value="maior" ${sel("maior", f.ordem)}>Maior preço</option></select></div>
+      <div class="campo" style="align-self:end"><button class="btn" type="submit" style="width:100%">Buscar</button></div>
     </div></form>
     <p class="resultado-info">${lista.length} ${lista.length === 1 ? "imóvel encontrado" : "imóveis encontrados"}</p>
-    ${lista.length ? `<div class="grade">${lista.map(cardImovel).join("")}</div>`
-      : `<div class="vazio"><p>Nenhum imóvel com esses filtros.</p><p><a href="#/imoveis">Limpar filtros</a> ou <a target="_blank" rel="noopener" href="${whatsLink("Olá! Procuro um imóvel e não achei no portal. Podem me ajudar?")}">pedir ajuda no WhatsApp</a>.</p></div>`}
+    ${lista.length ? `<div class="grade">${lista.map(cardImovel).join("")}</div>` : `<div class="vazio"><p>Nenhum imóvel nessa busca.</p><p><a href="#/imoveis">Limpar</a> ou <a target="_blank" rel="noopener" href="${whatsLink("Olá! Procuro um imóvel e não achei no portal. Podem me ajudar?")}">pedir ajuda no WhatsApp</a>.</p></div>`}
   </section>`;
-  document.getElementById("formFiltros").addEventListener("submit", (e) => {
-    e.preventDefault();
-    location.hash = "#/imoveis?" + new URLSearchParams(new FormData(e.target)).toString();
-  });
+  document.getElementById("formFiltros").addEventListener("submit", (e) => { e.preventDefault(); location.hash = "#/imoveis?" + new URLSearchParams(new FormData(e.target)); });
   ligarFavoritos();
 }
 
-function paginaDetalhe(id) {
-  const i = IMOVEIS_ATUAIS.find((x) => x.id === id);
-  if (!i) { app.innerHTML = `<section class="secao"><div class="vazio">Imóvel não encontrado. <a href="#/imoveis">Ver todos</a></div></section>`; return; }
+async function paginaDetalhe(id) {
+  let i;
+  try { i = await api("/api/imoveis/" + encodeURIComponent(id)); }
+  catch { app.innerHTML = `<section class="secao"><div class="vazio">Imóvel não encontrado. <a href="#/imoveis">Ver todos</a></div></section>`; return; }
+  document.title = `${i.titulo} — Grupo Reis Imobiliário`;
   const msg = `Olá! Tenho interesse no imóvel ${i.id} — ${i.titulo} (${i.bairro}, ${i.cidade}). Pode me passar mais informações?`;
+  const vid = youtubeId(i.videoYoutube);
   const parecidos = IMOVEIS_ATUAIS.filter((x) => x.id !== i.id && x.finalidade === i.finalidade && x.status === "ativo").slice(0, 3);
-  app.innerHTML = `
-  <section class="secao">
+  app.innerHTML = `<section class="secao">
     <a class="voltar" href="#/imoveis">← Voltar para a lista</a>
-    <div class="detalhe">
-      <div class="detalhe-texto">
-        <div class="detalhe-foto"><img src="${esc(i.foto)}" alt="${esc(i.titulo)}"></div>
-        <h2 style="margin-top:24px">${esc(i.titulo)}</h2>
-        <p>📍 ${esc(i.bairro)} · ${esc(i.cidade)} — ${ROTULO_TIPO[i.tipo] || esc(i.tipo)} · Código ${esc(i.id)}</p>
-        <div class="caracteristicas">
-          ${i.quartos ? `<div class="caracteristica"><strong>${i.quartos}</strong><span>Quartos</span></div>` : ""}
-          ${i.banheiros ? `<div class="caracteristica"><strong>${i.banheiros}</strong><span>Banheiros</span></div>` : ""}
-          ${i.vagas ? `<div class="caracteristica"><strong>${i.vagas}</strong><span>Vagas</span></div>` : ""}
-          ${i.area ? `<div class="caracteristica"><strong>${i.area} m²</strong><span>Área</span></div>` : ""}
-        </div>
-        <p>${esc(i.descricao)}</p>
-        ${i.finalidade === "aluguel" ? "<p>Garantia locatícia por <strong>caução</strong> ou <strong>seguro-fiança</strong>. Trabalhamos sem fiador, com análise rápida.</p>" : ""}
-      </div>
-      <aside class="detalhe-info">
-        <div class="card-preco">${fmtPreco(i)}</div>
-        <p style="color:var(--texto-suave)">${i.finalidade === "venda" ? "À venda" : "Para alugar"} · ${esc(i.bairro)}, ${esc(i.cidade)}</p>
-        <a class="btn btn-verde" target="_blank" rel="noopener" href="${whatsLink(msg)}">💬 Tenho interesse — WhatsApp</a>
-        <a class="btn btn-contorno" href="#/contato?imovel=${encodeURIComponent(i.id + " — " + i.titulo)}">Enviar mensagem pelo site</a>
-        <p style="color:var(--texto-suave);font-size:.88rem;margin-top:16px">Atendimento seg a sex 8h–18h, sáb 8h–12h.<br>${esc(CONFIG.whatsappExibicao || "0800 590 0466")} · ${esc(CONFIG.email || "")}</p>
-      </aside>
+    <div class="detalhe"><div class="detalhe-texto">
+      <div class="detalhe-foto"><img id="fotoPrincipal" src="${esc(fotoDe(i))}" alt="${esc(i.titulo)}"></div>
+      <div class="miniaturas">${(i.fotos || []).map((f) => `<img src="${esc(f)}" data-foto="${esc(f)}" alt="Foto do imóvel">`).join("")}
+      ${i.bloqueado ? `<a class="miniatura-bloqueada" href="#/entrar">🔒 +${Math.max(0, (i.totalFotos || 0) - (i.fotos || []).length)} fotos<br><small>cadastre-se grátis</small></a>` : ""}</div>
+      <h2 style="margin-top:24px">${esc(i.titulo)} ${i.exemplo ? '<span class="selo" style="position:static">Imóvel de exemplo</span>' : ""}</h2>
+      <p>📍 ${esc(i.bairro)} · ${esc(i.cidade)}${i.endereco ? " — " + esc(i.endereco) : ""} · ${ROTULO_TIPO[i.tipo] || esc(i.tipo)} · Código ${esc(i.id)}</p>
+      ${i.bloqueado ? `<div class="parede"><h3>🔒 Cadastre-se gratuitamente para ver tudo</h3>
+        <p>Todas as fotos, descrição completa, características, endereço e o vídeo deste imóvel são liberados após o cadastro gratuito.</p>
+        <a class="btn" href="#/entrar">Cadastrar grátis</a></div>` : `
+      <div class="caracteristicas">
+        ${i.quartos ? `<div class="caracteristica"><strong>${i.quartos}</strong><span>Quartos</span></div>` : ""}
+        ${i.banheiros ? `<div class="caracteristica"><strong>${i.banheiros}</strong><span>Banheiros</span></div>` : ""}
+        ${i.vagas ? `<div class="caracteristica"><strong>${i.vagas}</strong><span>Vagas</span></div>` : ""}
+        ${i.area ? `<div class="caracteristica"><strong>${i.area} m²</strong><span>Área</span></div>` : ""}
+      </div>`}
+      <p>${esc(i.descricao)}</p>
+      ${vid ? `<div class="video-embed"><iframe src="https://www.youtube-nocookie.com/embed/${vid}" title="Vídeo do imóvel" allowfullscreen loading="lazy"></iframe></div>` : ""}
+      ${i.finalidade === "aluguel" ? "<p>Garantia locatícia por <strong>caução</strong> ou <strong>seguro-fiança</strong>. Trabalhamos sem fiador, com análise rápida.</p>" : ""}
     </div>
+    <aside class="detalhe-info"><div class="card-preco">${fmtPreco(i)}</div>
+      <p style="color:var(--texto-suave)">${i.finalidade === "venda" ? "À venda" : "Para alugar"} · ${esc(i.bairro)}, ${esc(i.cidade)}</p>
+      <a class="btn btn-verde" target="_blank" rel="noopener" href="${whatsLink(msg)}">💬 Tenho interesse — WhatsApp</a>
+      <a class="btn btn-contorno" href="#/contato?imovel=${encodeURIComponent(i.id + " — " + i.titulo)}">Enviar mensagem pelo site</a>
+      <p style="color:var(--texto-suave);font-size:.88rem;margin-top:16px">Seg a sex 8h–18h, sáb 8h–12h.<br>${esc(CONFIG.whatsappExibicao || "")} · ${esc(CONFIG.email || "")}</p>
+    </aside></div>
     ${parecidos.length ? `<h2 style="margin-top:56px">Você também pode <em>gostar</em></h2><div class="grade" style="margin-top:24px">${parecidos.map(cardImovel).join("")}</div>` : ""}
   </section>`;
+  app.querySelectorAll("[data-foto]").forEach((img) => img.addEventListener("click", () => document.getElementById("fotoPrincipal").src = img.dataset.foto));
   ligarFavoritos();
 }
 
 function paginaServicos() {
-  app.innerHTML = `
-  <section class="secao">
-    <h2>Nossos <em>serviços</em></h2>
+  app.innerHTML = `<section class="secao"><h2>Nossos <em>serviços</em></h2>
     <p class="sub">O Grupo Reis Imobiliário nasceu em 2026 em Belo Horizonte para cuidar do seu patrimônio com proximidade, transparência e tecnologia.</p>
     <div class="servicos">
-      <div class="servico"><div class="icone">🔑</div><h3>Administração de aluguéis</h3>
-        <p>Anunciamos seu imóvel, selecionamos inquilinos, cuidamos do contrato, da cobrança e do repasse. Garantia por caução ou seguro-fiança, sem fiador. Imóvel vago também é cuidado: administração e divulgação até alugar ou vender.</p>
-        <a class="btn btn-contorno" target="_blank" rel="noopener" href="${whatsLink("Olá! Quero administrar meu imóvel com o Grupo Reis.")}">Quero administrar meu imóvel</a></div>
-      <div class="servico"><div class="icone">🏡</div><h3>Venda de imóveis e lotes</h3>
-        <p>Avaliação de mercado, fotos, divulgação no portal e nas redes, negociação e acompanhamento até a escritura. Casas, apartamentos, lojas, coberturas e lotes.</p>
-        <a class="btn btn-contorno" target="_blank" rel="noopener" href="${whatsLink("Olá! Quero vender meu imóvel/lote com o Grupo Reis.")}">Quero vender</a></div>
-      <div class="servico"><div class="icone">🏢</div><h3>Aluguel residencial e comercial</h3>
-        <p>Casas, apartamentos e lojas para morar ou empreender, com análise rápida e contrato claro. Conte o que procura que a gente encontra.</p>
-        <a class="btn btn-contorno" href="#/imoveis?finalidade=aluguel">Ver imóveis para alugar</a></div>
-      <div class="servico"><div class="icone">🏗️</div><h3>Casa IPS — modelo inovado</h3>
-        <p>Construímos no seu lote com tecnologia de painéis: obra rápida, limpa e com conforto térmico. Modelos de 2 e 3 quartos.</p>
-        <a class="btn btn-contorno" href="#/casa-ips">Conhecer os modelos</a></div>
-      <div class="servico"><div class="icone">🤝</div><h3>Grupo da Casa Própria</h3>
-        <p>Grupo em formação para conquistar a casa própria com parcelas a partir de R$ 300/mês, sem os juros de um financiamento tradicional de 30 anos.</p>
-        <a class="btn btn-contorno" href="#/grupo-casa-propria">Como funciona</a></div>
-      <div class="servico"><div class="icone">📊</div><h3>Gestão para imobiliárias</h3>
-        <p>Também ajudamos outras imobiliárias a organizar contratos, cobranças e repasses com sistema próprio de gestão. Peça uma demonstração de 15 minutos.</p>
-        <a class="btn btn-contorno" target="_blank" rel="noopener" href="${whatsLink("Olá! Quero uma demonstração do sistema de gestão para imobiliárias.")}">Pedir demonstração</a></div>
-    </div>
-  </section>`;
+      <div class="servico"><div class="icone">🔑</div><h3>Administração de aluguéis</h3><p>Anunciamos seu imóvel, selecionamos inquilinos, cuidamos do contrato, da cobrança e do repasse. Garantia por caução ou seguro-fiança, sem fiador.</p><a class="btn btn-contorno" target="_blank" rel="noopener" href="${whatsLink("Olá! Quero administrar meu imóvel com o Grupo Reis.")}">Quero administrar meu imóvel</a></div>
+      <div class="servico"><div class="icone">🏡</div><h3>Venda de imóveis e lotes</h3><p>Avaliação de mercado, fotos, divulgação no portal e nas redes, negociação e acompanhamento até a escritura.</p><a class="btn btn-contorno" target="_blank" rel="noopener" href="${whatsLink("Olá! Quero vender meu imóvel/lote com o Grupo Reis.")}">Quero vender</a></div>
+      <div class="servico"><div class="icone">🏢</div><h3>Aluguel residencial e comercial</h3><p>Casas, apartamentos e lojas para morar ou empreender, com análise rápida e contrato claro.</p><a class="btn btn-contorno" href="#/imoveis?finalidade=aluguel">Ver imóveis para alugar</a></div>
+      <div class="servico"><div class="icone">📣</div><h3>Portal para corretores e imobiliárias</h3><p>Publique seus imóveis no portal por R$ ${Number(CONFIG.taxaPublicacao || 9.9).toFixed(2).replace(".", ",")} por anúncio, via Pix, com moderação da nossa equipe.</p><a class="btn btn-contorno" href="#/anuncie">Anunciar no portal</a></div>
+      <div class="servico"><div class="icone">📊</div><h3>Gestão para imobiliárias</h3><p>Ajudamos outras imobiliárias a organizar contratos, cobranças e repasses com sistema próprio. Peça uma demonstração de 15 minutos.</p><a class="btn btn-contorno" target="_blank" rel="noopener" href="${whatsLink("Olá! Quero uma demonstração do sistema de gestão para imobiliárias.")}">Pedir demonstração</a></div>
+    </div></section>`;
 }
 
-function paginaCasaIPS() {
-  app.innerHTML = `
-  <section class="secao">
-    <h2>Casa IPS — <em>modelo inovado</em></h2>
-    <p class="sub">Tecnologia de painéis estruturais para construir sua casa no seu lote com rapidez, conforto e economia. Você entra com o lote e o radier na nossa especificação; o Grupo Reis monta a casa.</p>
-    <div class="servicos">
-      <div class="servico"><div class="icone">🛏️</div><h3>Modelo 2 quartos — 57,60 m²</h3>
-        <p>Sala, cozinha, 2 quartos, banheiro e área de serviço. Ideal para começar a vida na casa própria.</p>
-        <a class="btn btn-contorno" target="_blank" rel="noopener" href="${whatsLink("Olá! Quero condições da casa IPS modelo inovado de 2 quartos (57,60 m²).")}">Pedir condições</a></div>
-      <div class="servico"><div class="icone">🏠</div><h3>Modelo 3 quartos — 77,76 m²</h3>
-        <p>Sala ampla, cozinha, 3 quartos, banheiro e área de serviço. Mais espaço para a família crescer.</p>
-        <a class="btn btn-contorno" target="_blank" rel="noopener" href="${whatsLink("Olá! Quero condições da casa IPS modelo inovado de 3 quartos (77,76 m²).")}">Pedir condições</a></div>
-      <div class="servico"><div class="icone">✨</div><h3>Vantagens do sistema</h3>
-        <p>Montagem muito mais rápida que a alvenaria, isolamento térmico e acústico superior, obra limpa e estrutura leve e resistente.</p>
-        <a class="btn btn-contorno" href="#/grupo-casa-propria">Conhecer o Grupo da Casa Própria</a></div>
-    </div>
-    <p class="sub" style="margin-top:28px">Valores e condições são confirmados por escrito, conforme o lote e o modelo escolhido. Fale com a gente no WhatsApp ${esc(CONFIG.whatsappExibicao || "0800 590 0466")}.</p>
-  </section>`;
+function paginaCasaPropria() {
+  const vid = youtubeId(CONFIG.casaPropriaVideo);
+  app.innerHTML = `<section class="secao"><h2>${esc(CONFIG.casaPropriaTitulo || "Projeto Casa Própria")}</h2>
+    <p class="sub">${esc(CONFIG.casaPropriaTexto || "")}</p>
+    ${vid ? `<div class="video-embed" style="max-width:820px"><iframe src="https://www.youtube-nocookie.com/embed/${vid}" title="Vídeo do Projeto Casa Própria" allowfullscreen loading="lazy"></iframe></div>` : ""}
+    <div class="contato-grade" style="margin-top:32px">
+      <form class="formulario" id="formCasaPropria">
+        <h3 style="margin-bottom:16px">Quero saber como funciona</h3>
+        <div class="campo"><label>Seu nome *</label><input name="nome" required></div>
+        <div class="campo"><label>WhatsApp *</label><input name="telefone" required placeholder="(31) 99999-9999"></div>
+        <div class="campo"><label>E-mail</label><input name="email" type="email"></div>
+        <div class="campo"><label>Mensagem</label><textarea name="mensagem" rows="3"></textarea></div>
+        <input type="hidden" name="interesse" value="Projeto Casa Própria">
+        <button class="btn" type="submit" style="width:100%">Enviar</button>
+        <p id="cpOk" style="display:none;color:var(--verde);font-weight:700;margin-top:14px">✅ Recebido! Retornaremos em breve.</p>
+        <p id="cpErro" style="display:none;color:#ff5a6e;font-weight:700;margin-top:14px"></p>
+      </form>
+      <aside class="contato-info"><p><strong>Prefere conversar agora?</strong></p>
+        <p><a class="btn btn-verde" target="_blank" rel="noopener" href="${whatsLink("Olá! Quero saber como funciona o Projeto Casa Própria.")}">💬 WhatsApp ${esc(CONFIG.whatsappExibicao || "")}</a></p>
+        <p>As condições completas são apresentadas e confirmadas por escrito antes de qualquer assinatura.</p></aside>
+    </div></section>`;
+  document.getElementById("formCasaPropria").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try { await api("/api/leads", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
+      document.getElementById("cpOk").style.display = "block"; e.target.reset();
+    } catch (err) { const el = document.getElementById("cpErro"); el.textContent = err.message; el.style.display = "block"; }
+  });
 }
 
-function paginaGrupo() {
-  app.innerHTML = `
-  <section class="secao">
-    <h2>Grupo da <em>Casa Própria</em></h2>
-    <p class="sub">Um grupo de pessoas se organizando juntas para cada uma conquistar sua casa IPS, modelo inovado, sem pagar 30 anos de juros de financiamento.</p>
-    <div class="servicos">
-      <div class="servico"><div class="icone">💰</div><h3>Parcelas a partir de R$ 300/mês</h3>
-        <p>Você entra no grupo em formação e contribui mensalmente. As condições completas — entrada, prazos e ordem de entrega — são apresentadas e confirmadas por escrito antes de qualquer assinatura.</p></div>
-      <div class="servico"><div class="icone">🏗️</div><h3>Casa IPS no seu lote</h3>
-        <p>A casa é construída no lote do participante, com o radier na especificação do Grupo Reis e a montagem da casa IPS, modelo inovado, pela nossa equipe.</p></div>
-      <div class="servico"><div class="icone">📋</div><h3>Transparência total</h3>
-        <p>Regras claras do grupo, contrato e acompanhamento de cada etapa. Nenhuma promessa sem papel: tudo confirmado por escrito.</p></div>
-    </div>
-    <p style="margin-top:32px">
-      <a class="btn btn-verde" target="_blank" rel="noopener" href="${whatsLink("Olá! Quero entrar no Grupo da Casa Própria. Como funciona?")}">Quero participar — WhatsApp</a>
-      <a class="btn btn-contorno" href="#/contato">Deixar meus dados</a>
-    </p>
-  </section>`;
+function paginaEntrar() {
+  app.innerHTML = `<section class="secao"><h2>Entrar / <em>cadastrar grátis</em></h2>
+    <p class="sub">Com cadastro gratuito você vê todas as fotos, descrição completa, características, endereço e vídeo dos imóveis. Corretores e imobiliárias também podem anunciar.</p>
+    <div class="contato-grade">
+      <form class="formulario" id="formCadastro"><h3 style="margin-bottom:16px">Criar conta grátis</h3>
+        <div class="campo"><label>Nome *</label><input name="nome" required></div>
+        <div class="campo"><label>E-mail *</label><input name="email" type="email" required></div>
+        <div class="campo"><label>WhatsApp</label><input name="telefone" placeholder="(31) 99999-9999"></div>
+        <div class="campo"><label>Você é</label><select name="tipo" id="tipoCadastro">
+          <option value="cliente">Cliente (quero ver imóveis)</option>
+          <option value="corretor">Corretor(a)</option>
+          <option value="imobiliaria">Imobiliária</option></select></div>
+        <div id="camposAnunciante" style="display:none">
+          <div class="campo"><label>CRECI</label><input name="creci"></div>
+          <div class="campo"><label>Empresa</label><input name="empresa"></div>
+        </div>
+        <div class="campo"><label>Senha (mín. 8 caracteres) *</label><input name="senha" type="password" required autocomplete="new-password"></div>
+        <button class="btn" type="submit" style="width:100%">Cadastrar grátis</button>
+        <p class="erro" id="cadErro"></p></form>
+      <form class="formulario" id="formLoginUsuario"><h3 style="margin-bottom:16px">Já tenho conta</h3>
+        <div class="campo"><label>E-mail</label><input name="email" type="email" required></div>
+        <div class="campo"><label>Senha</label><input name="senha" type="password" required autocomplete="current-password"></div>
+        <button class="btn btn-contorno" type="submit" style="width:100%">Entrar</button>
+        <p class="erro" id="loginErro"></p></form>
+    </div></section>`;
+  const tipo = document.getElementById("tipoCadastro");
+  tipo.addEventListener("change", () => document.getElementById("camposAnunciante").style.display = tipo.value === "cliente" ? "none" : "block");
+  document.getElementById("formCadastro").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try { const d = await api("/api/cadastro", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
+      await recarregar(); location.hash = d.usuario.tipo === "cliente" ? "#/imoveis" : "#/anuncie"; rotear();
+    } catch (err) { document.getElementById("cadErro").textContent = err.message; }
+  });
+  document.getElementById("formLoginUsuario").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try { await api("/api/login", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
+      await recarregar(); location.hash = "#/imoveis"; rotear();
+    } catch (err) { document.getElementById("loginErro").textContent = err.message; }
+  });
+}
+
+async function paginaAnuncie() {
+  const taxa = Number(CONFIG.taxaPublicacao || 9.9).toFixed(2).replace(".", ",");
+  if (!EU || EU.tipo === "cliente") {
+    app.innerHTML = `<section class="secao"><h2>Anuncie seu <em>imóvel</em></h2>
+      <p class="sub">Corretores e imobiliárias publicam no Portal Grupo Reis por <strong>R$ ${taxa} por anúncio</strong>, via Pix. O anúncio entra na vitrine após a confirmação do pagamento e a moderação da nossa equipe.</p>
+      <div class="servicos">
+        <div class="servico"><div class="icone">1️⃣</div><h3>Cadastre-se</h3><p>Crie sua conta gratuita como corretor ou imobiliária, com CRECI e empresa.</p></div>
+        <div class="servico"><div class="icone">2️⃣</div><h3>Publique e pague R$ ${taxa}</h3><p>Preencha o imóvel e pague a taxa via Pix. ${CONFIG.pixChave ? "Chave Pix: <strong>" + esc(CONFIG.pixChave) + "</strong>" : "A chave Pix é informada no WhatsApp " + esc(CONFIG.whatsappExibicao || "") + "."}</p></div>
+        <div class="servico"><div class="icone">3️⃣</div><h3>Moderação e vitrine</h3><p>Confirmado o pagamento, nossa equipe modera e o anúncio vai para a vitrine.</p></div>
+      </div>
+      <p style="margin-top:32px"><a class="btn" href="#/entrar">Cadastrar como corretor/imobiliária</a></p></section>`;
+    return;
+  }
+  const meus = await api("/api/anunciante/imoveis").catch(() => []);
+  app.innerHTML = `<section class="secao"><h2>Anuncie seu <em>imóvel</em></h2>
+    <p class="sub">Olá, ${esc(EU.nome)}. Taxa de publicação: <strong>R$ ${taxa}</strong> via Pix por anúncio${EU.isento ? " — sua conta é isenta 🎉" : ""}. Após o pagamento confirmado e a moderação, o anúncio vai para a vitrine.</p>
+    <div class="contato-grade">
+      <form class="formulario" id="formAnuncio">
+        <div class="campo"><label>Título *</label><input name="titulo" required placeholder="Ex.: Casa 3 quartos no Buritis"></div>
+        <div class="duas">
+          <div class="campo"><label>Finalidade</label><select name="finalidade"><option value="venda">Venda</option><option value="aluguel">Aluguel</option></select></div>
+          <div class="campo"><label>Tipo</label><select name="tipo">${Object.entries(ROTULO_TIPO).map(([v, r]) => `<option value="${v}">${r}</option>`).join("")}</select></div>
+        </div>
+        <div class="duas">
+          <div class="campo"><label>Preço (R$)</label><input name="preco" type="number" min="0" step="any"></div>
+          <div class="campo"><label>Cidade</label><input name="cidade" value="Belo Horizonte"></div>
+        </div>
+        <div class="duas">
+          <div class="campo"><label>Bairro</label><input name="bairro"></div>
+          <div class="campo"><label>Endereço (só cadastrados veem)</label><input name="endereco"></div>
+        </div>
+        <div class="duas">
+          <div class="campo"><label>Quartos</label><input name="quartos" type="number" min="0" value="0"></div>
+          <div class="campo"><label>Banheiros</label><input name="banheiros" type="number" min="0" value="0"></div>
+        </div>
+        <div class="duas">
+          <div class="campo"><label>Vagas</label><input name="vagas" type="number" min="0" value="0"></div>
+          <div class="campo"><label>Área (m²)</label><input name="area" type="number" min="0" step="any" value="0"></div>
+        </div>
+        <div class="campo"><label>Fotos — URLs, uma por linha</label><textarea name="fotos" rows="3" placeholder="https://..."></textarea>
+          <input type="file" id="arquivoAnuncio" accept="image/png,image/jpeg,image/webp" style="margin-top:8px"></div>
+        <div class="campo"><label>Vídeo do YouTube (link)</label><input name="videoYoutube" placeholder="https://www.youtube.com/watch?v=..."></div>
+        <div class="campo"><label>Descrição</label><textarea name="descricao" rows="4"></textarea></div>
+        <button class="btn" type="submit" style="width:100%">Enviar anúncio</button>
+        <p id="anuncioOk" style="display:none;color:var(--verde);font-weight:700;margin-top:14px"></p>
+        <p class="erro" id="anuncioErro"></p>
+      </form>
+      <aside class="contato-info"><h3 style="margin-bottom:14px">Meus anúncios</h3>
+        ${meus.length ? meus.map((i) => `<p><strong>${esc(i.titulo)}</strong><br><small>${esc(i.id)} · status: ${esc(i.status)}</small></p>`).join("") : "<p>Nenhum anúncio ainda.</p>"}
+        <p style="margin-top:16px">${esc(CONFIG.pixInstrucoes || "")}</p>
+        ${CONFIG.pixChave ? `<p>Chave Pix: <strong>${esc(CONFIG.pixChave)}</strong></p>` : ""}
+      </aside>
+    </div></section>`;
+  document.getElementById("arquivoAnuncio").addEventListener("change", (e) => {
+    const arq = e.target.files[0]; if (!arq) return;
+    const leitor = new FileReader();
+    leitor.onload = async () => {
+      try { const r = await api("/api/upload", { method: "POST", body: JSON.stringify({ dadosBase64: leitor.result }) });
+        const campo = document.querySelector("[name=fotos]"); campo.value = (campo.value ? campo.value + "\n" : "") + r.url;
+      } catch (err) { document.getElementById("anuncioErro").textContent = err.message; }
+    };
+    leitor.readAsDataURL(arq);
+  });
+  document.getElementById("formAnuncio").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const dados = Object.fromEntries(new FormData(e.target));
+    dados.fotos = String(dados.fotos || "").split(/\r?\n/).filter(Boolean);
+    try { const r = await api("/api/anunciante/imoveis", { method: "POST", body: JSON.stringify(dados) });
+      const ok = document.getElementById("anuncioOk");
+      ok.textContent = r.pagamento ? `✅ Anúncio recebido e aguardando pagamento de R$ ${taxa} via Pix. ${r.pixChave ? "Chave: " + r.pixChave + ". " : ""}${r.pixInstrucoes || ""}` : "✅ Anúncio recebido e aguardando moderação.";
+      ok.style.display = "block"; e.target.reset();
+    } catch (err) { document.getElementById("anuncioErro").textContent = err.message; }
+  });
 }
 
 function paginaContato(params) {
   const imovel = params.get("imovel") || "";
-  app.innerHTML = `
-  <section class="secao">
-    <h2>Fale com o <em>Grupo Reis</em></h2>
+  app.innerHTML = `<section class="secao"><h2>Fale com o <em>Grupo Reis</em></h2>
     <p class="sub">Deixe seus dados que retornamos no horário comercial, ou chame direto no WhatsApp.</p>
     <div class="contato-grade">
       <form class="formulario" id="formLead">
         <div class="duas">
-          <div class="campo"><label>Seu nome *</label><input name="nome" required placeholder="Nome completo"></div>
+          <div class="campo"><label>Seu nome *</label><input name="nome" required></div>
           <div class="campo"><label>WhatsApp *</label><input name="telefone" required placeholder="(31) 99999-9999"></div>
         </div>
-        <div class="campo"><label>E-mail</label><input name="email" type="email" placeholder="voce@email.com"></div>
+        <div class="campo"><label>E-mail</label><input name="email" type="email"></div>
         <div class="campo"><label>O que você procura?</label><select name="interesse">
           <option>Comprar imóvel ou lote</option><option>Alugar imóvel</option>
           <option>Vender ou alugar meu imóvel (sou proprietário)</option>
-          <option>Casa IPS — modelo inovado</option><option>Grupo da Casa Própria</option>
-          <option>Administração de aluguel</option><option>Outro assunto</option></select></div>
+          <option>Administração de aluguel</option><option>Anunciar no portal</option><option>Outro assunto</option></select></div>
         ${imovel ? `<div class="campo"><label>Imóvel de interesse</label><input name="imovel" value="${esc(imovel)}" readonly></div>` : `<input type="hidden" name="imovel" value="">`}
-        <div class="campo"><label>Mensagem</label><textarea name="mensagem" rows="4" placeholder="Conte o que você procura: cidade, bairro, faixa de preço..."></textarea></div>
+        <div class="campo"><label>Mensagem</label><textarea name="mensagem" rows="4"></textarea></div>
+        <p style="color:var(--texto-suave);font-size:.85rem">Ao enviar, você concorda com o uso dos seus dados para retorno do contato, conforme nossa <a href="#/privacidade">política de privacidade</a>.</p>
         <button class="btn" type="submit" style="width:100%">Enviar</button>
         <p id="leadOk" style="display:none;color:var(--verde);font-weight:700;margin-top:14px">✅ Recebido! Obrigado pelo contato, retornaremos em breve.</p>
         <p id="leadErro" style="display:none;color:#ff5a6e;font-weight:700;margin-top:14px"></p>
       </form>
       <aside class="contato-info">
-        <p><strong>WhatsApp:</strong> <a target="_blank" rel="noopener" href="${whatsLink("Olá! Vim pelo portal do Grupo Reis Imobiliário.")}">${esc(CONFIG.whatsappExibicao || "0800 590 0466")}</a></p>
+        <p><strong>WhatsApp:</strong> <a target="_blank" rel="noopener" href="${whatsLink("Olá! Vim pelo portal do Grupo Reis Imobiliário.")}">${esc(CONFIG.whatsappExibicao || "")}</a></p>
         <p><strong>E-mail:</strong> <a href="mailto:${esc(CONFIG.email || "")}">${esc(CONFIG.email || "")}</a></p>
-        <p><strong>Área de atuação:</strong> ${esc(CONFIG.cidade || "Belo Horizonte – MG e região metropolitana")}</p>
+        <p><strong>Área de atuação:</strong> ${esc(CONFIG.cidade || "")}</p>
         <p><strong>Horário:</strong> seg a sex 8h–18h · sáb 8h–12h</p>
         <p>Sou a Nani, responsável geral pelo atendimento. Com quem eu falo e como posso ajudar?</p>
       </aside>
-    </div>
-  </section>`;
+    </div></section>`;
   document.getElementById("formLead").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const dados = Object.fromEntries(new FormData(e.target));
-    const ok = document.getElementById("leadOk"), erro = document.getElementById("leadErro");
-    try {
-      const r = await fetch("/api/leads", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(dados) });
-      if (!r.ok) throw new Error((await r.json()).erro || "Erro ao enviar.");
-      ok.style.display = "block"; erro.style.display = "none"; e.target.reset();
-    } catch (err) {
-      // sem servidor (arquivo aberto direto): envia pelo WhatsApp
-      if (err instanceof TypeError) {
-        const texto = `Olá! Sou ${dados.nome}. Interesse: ${dados.interesse}.${dados.imovel ? " Imóvel: " + dados.imovel + "." : ""} ${dados.mensagem || ""}`;
-        window.open(whatsLink(texto), "_blank");
-        ok.style.display = "block";
-      } else { erro.textContent = err.message; erro.style.display = "block"; }
-    }
+    try { await api("/api/leads", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
+      document.getElementById("leadOk").style.display = "block"; e.target.reset();
+    } catch (err) { const el = document.getElementById("leadErro"); el.textContent = err.message; el.style.display = "block"; }
   });
 }
 
-// ---------------- roteador ----------------
+function paginaPrivacidade() {
+  app.innerHTML = `<section class="secao"><h2>Privacidade <em>(LGPD)</em></h2>
+    <p class="sub">Coletamos apenas os dados que você nos envia (nome, telefone/WhatsApp, e-mail e mensagem) para retornar seu contato, apresentar imóveis e administrar anúncios. Não vendemos seus dados.</p>
+    <p class="sub">Cookies essenciais mantêm seu login e favoritos. Você pode pedir acesso, correção ou exclusão dos seus dados pelo e-mail ${esc(CONFIG.email || "atendimento@gruporeisimobiliario.com.br")} ou pelo WhatsApp ${esc(CONFIG.whatsappExibicao || "0800 590 0466")}.</p>
+    <p class="sub">Leads e cadastros ficam armazenados no servidor do portal, com acesso restrito à equipe do Grupo Reis Imobiliário.</p></section>`;
+}
+
 function rotear() {
   const [caminho, query] = (location.hash.slice(1) || "/").split("?");
   const params = new URLSearchParams(query || "");
   window.scrollTo(0, 0);
+  document.title = "Grupo Reis Imobiliário — Imóveis em Belo Horizonte e região";
   if (caminho === "/" || caminho === "") paginaHome();
   else if (caminho === "/imoveis") paginaImoveis(params);
   else if (caminho.startsWith("/imovel/")) paginaDetalhe(decodeURIComponent(caminho.slice(8)));
   else if (caminho === "/servicos") paginaServicos();
-  else if (caminho === "/casa-ips") paginaCasaIPS();
-  else if (caminho === "/grupo-casa-propria") paginaGrupo();
+  else if (caminho === "/anuncie") paginaAnuncie();
+  else if (caminho === "/entrar") paginaEntrar();
+  else if (caminho === "/projeto-casa-propria") paginaCasaPropria();
+  else if (caminho === "/privacidade") paginaPrivacidade();
   else if (caminho === "/contato") paginaContato(params);
+  else if (caminho === "/sair") api("/api/logout", { method: "POST" }).then(recarregar).then(() => { location.hash = "#/"; rotear(); });
   else paginaHome();
 }
 window.addEventListener("hashchange", rotear);
-
-(async function iniciar() {
-  try {
-    const [rImoveis, rConfig] = await Promise.all([fetch("/api/imoveis"), fetch("/api/config")]);
-    if (rImoveis.ok) IMOVEIS_ATUAIS = await rImoveis.json();
-    if (rConfig.ok) CONFIG = { ...CONFIG, ...(await rConfig.json()) };
-  } catch { /* usa dados de exemplo */ }
-  rotear();
-})();
+recarregar().then(rotear).catch(() => { app.innerHTML = `<section class="secao"><div class="vazio">Portal temporariamente indisponível. Chame no WhatsApp 0800 590 0466.</div></section>`; });
