@@ -171,3 +171,30 @@ img{max-width:100%;display:block}
 .cookie-aviso p{font-size:.88rem;color:var(--texto-suave)}
 .erro{color:#ff5a6e;font-weight:700;margin-top:12px}
 @media(max-width:760px){.carrossel{min-height:460px}.busca-grade,.filtros-grade{grid-template-columns:1fr}}
+
+/* ---------- modo claro / escuro ---------- */
+.tema-btn{flex:0 0 auto;width:42px;height:42px;border-radius:50%;border:1px solid var(--dourado);background:transparent;color:var(--dourado-claro);font-size:1.15rem;cursor:pointer;line-height:1}
+.tema-btn:hover{background:rgba(201,162,39,.15)}
+.tema-menu{display:none;background:none;border:none;color:inherit;font:inherit;font-weight:600;text-align:left;cursor:pointer;padding:0}
+@media(max-width:760px){.tema-menu{display:block}}
+html[data-theme="claro"]{
+  --preto:#f7f4ec; --preto2:#ffffff; --preto3:#f1ede1;
+  --dourado:#a8841a; --dourado-claro:#8a6d14;
+  --texto:#1b1b1e; --texto-suave:#57534a; --linha:#ddd5c0;
+}
+/* cabeçalho e rodapé sempre pretos com dourado, nos dois modos */
+.topo,.rodape{
+  --preto:#0b0b0d; --preto2:#141417; --preto3:#1d1d21;
+  --dourado:#c9a227; --dourado-claro:#e8c95a;
+  --texto:#f2efe9; --texto-suave:#b9b4a8; --linha:#2c2c31;
+  color:var(--texto);
+}
+.topo{background:rgba(11,11,13,.97)}
+.rodape{background:#070708}
+/* textos sobre foto escura continuam claros nos dois modos */
+.hero h1,.carrossel-texto h1{color:#fff}
+.hero p,.carrossel-texto p{color:#e9e3d5}
+.faixa,.parede{color:#f2efe9}
+.faixa .texto p,.faixa ul,.parede p{color:#cfc9ba}
+html[data-theme="claro"] .busca{box-shadow:0 18px 50px rgba(60,50,20,.18)}
+html[data-theme="claro"] .card,html[data-theme="claro"] .servico,html[data-theme="claro"] .filtros,html[data-theme="claro"] .formulario,html[data-theme="claro"] .detalhe-info,html[data-theme="claro"] .contato-info,html[data-theme="claro"] .caracteristica{box-shadow:0 6px 22px rgba(60,50,20,.08)}
