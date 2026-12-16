@@ -12,6 +12,15 @@ const fotoDe = (i) => (i.fotos && i.fotos[0]) || i.foto || "";
 const youtubeId = (u) => (String(u || "").match(/(?:v=|youtu\.be\/|embed\/)([\w-]{6,})/) || [])[1] || "";
 
 document.getElementById("menuBtn").addEventListener("click", () => document.getElementById("menu").classList.toggle("aberto"));
+// Acesso oculto ao painel (sem botão para o público): 5 toques na logo
+// ou endereço com #painel-gri levam ao /admin (senha continua exigida).
+let toquesLogo = 0, ultimoToqueLogo = 0;
+document.getElementById("marcaLogo").addEventListener("click", (e) => {
+  const agora = Date.now();
+  toquesLogo = agora - ultimoToqueLogo < 2000 ? toquesLogo + 1 : 1;
+  ultimoToqueLogo = agora;
+  if (toquesLogo >= 5) { e.preventDefault(); toquesLogo = 0; location.href = "/admin"; }
+});
 document.getElementById("menu").addEventListener("click", () => document.getElementById("menu").classList.remove("aberto"));
 if (!localStorage.getItem("gr_cookie_ok")) document.getElementById("cookieAviso").style.display = "flex";
 document.getElementById("cookieOk").addEventListener("click", () => { localStorage.setItem("gr_cookie_ok", "1"); document.getElementById("cookieAviso").style.display = "none"; });
@@ -416,6 +425,7 @@ function paginaPrivacidade() {
 }
 
 function rotear() {
+  if (location.hash === "#painel-gri") { location.href = "/admin"; return; }
   const [caminho, query] = (location.hash.slice(1) || "/").split("?");
   const params = new URLSearchParams(query || "");
   window.scrollTo(0, 0);

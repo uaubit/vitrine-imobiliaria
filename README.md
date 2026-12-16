@@ -26,13 +26,22 @@ site público + painel administrativo, em Node.js **sem dependências externas**
 - Formulário de contato/lead, botão flutuante de WhatsApp (0800 590 0466),
   aviso de cookies e página de privacidade (LGPD), `robots.txt` e `sitemap.xml`
 
-**Painel administrativo — `/admin`**
+**Painel administrativo — oculto do público**
+- Sem botão/link no cabeçalho, menu mobile ou rodapé. Acesso só por **5 toques
+  na logo**, pelo endereço com **`#painel-gri`** ou direto em **`/admin`** —
+  a senha continua exigida em todos os caminhos
 - Resumo (imóveis, pagamentos, moderação, receita, usuários, leads, fila de e-mails)
 - Imóveis: CRUD completo, galeria (URLs ou upload), vídeo, parede de cadastro,
   fotos livres, selo de exemplo, destaque e status
 - **Pagamentos**: confirmar Pix / isentar / recusar (libera para moderação)
 - **Moderação**: aprovar/rejeitar anúncios de corretores e imobiliárias
 - **Usuários**: ativar/bloquear, isentar da taxa de publicação
+- **Administradores** (só nível geral): criar outras pessoas administradoras
+  (nome, e-mail/login, senha inicial, nível), listar, mudar nível,
+  ativar/desativar e remover. Níveis conferidos **no servidor**:
+  **geral** = tudo; **editor** = imóveis, carrossel, e-mails e leads;
+  **moderador** = moderação e leads (excluir lead é só do geral).
+  Mudar nível, desativar, remover ou redefinir senha encerra as sessões da pessoa
 - **Carrossel**: CRUD dos slides do cabeçalho
 - **E-mails**: 6 templates editáveis (cadastro, senha alterada, novo imóvel, novo
   aluguel, imóvel à venda, novo destaque) com variáveis `{{nome}}`, `{{imovel_titulo}}`
@@ -47,7 +56,9 @@ site público + painel administrativo, em Node.js **sem dependências externas**
 - Lista branca de arquivos públicos (`.env`, `.git`, `data/`, código e README nunca são servidos)
 - Cookie de sessão `HttpOnly; SameSite=Lax` e `Secure` em produção/HTTPS
 - Rate limit em login, cadastro, leads, anúncios e uploads
-- Primeiro acesso do admin exige `INSTALL_TOKEN` do servidor (ou `ADMIN_USER`/`ADMIN_PASSWORD`)
+- Primeiro acesso do admin exige `INSTALL_TOKEN` do servidor (ou `ADMIN_USER`/`ADMIN_PASSWORD`);
+  **senha esquecida**: "Esqueci minha senha" na tela do painel redefine o acesso do
+  administrador principal com o mesmo `INSTALL_TOKEN`, encerrando as sessões antigas
 - Senha do admin forte (12+ caracteres, letras e números), hash scrypt; troca revoga sessões
 - Upload validado pelos bytes reais da imagem (JPG/PNG/WebP, sem SVG), até 5 MB, nome aleatório
 - Cabeçalhos de segurança (CSP, `nosniff`, `Referrer-Policy`, HSTS em produção) e erro genérico ao cliente

@@ -56,7 +56,7 @@ function loadDB() {
   if (fs.existsSync(DB_FILE)) { try { db = JSON.parse(fs.readFileSync(DB_FILE, "utf8")); } catch { db = null; } }
   if (!db) db = { imoveis: seedImoveis(), leads: [], admin: null };
   db.config = { ...CONFIG_PADRAO, ...(db.config || {}) };
-  db.leads ||= []; db.usuarios ||= []; db.pagamentos ||= [];
+  db.leads ||= []; db.usuarios ||= []; db.pagamentos ||= []; db.administradores ||= [];
   db.carrossel ||= [
     { id: "c1", foto: "https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?auto=format&fit=crop&w=1800&q=80", titulo: "Seu próximo imóvel em Belo Horizonte e região", texto: "Casas, apartamentos, lotes e lojas para comprar ou alugar.", link: "#/imoveis", ordem: 1, visivel: true },
     { id: "c2", foto: "https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1800&q=80", titulo: "Anuncie seu imóvel no portal", texto: "Corretores e imobiliárias publicam por R$ 9,90 por anúncio.", link: "#/anuncie", ordem: 2, visivel: true },
@@ -194,6 +194,44 @@ function imovelPublico(i, logado) {
   };
 }
 const usuarioPublico = (u) => u && ({ id: u.id, nome: u.nome, email: u.email, telefone: u.telefone, tipo: u.tipo, creci: u.creci, empresa: u.empresa, ativo: u.ativo, isento: !!u.isento });
+// Administradores do painel: principal (db.admin, nível geral) + equipe (db.administradores).
+const NIVEIS_ADMIN = ["geral", "editor", "moderador"];
+const adminPublico = (a) => a && ({ id: a.id, nome: a.nome, email: a.email, nivel: a.nivel, ativo: a.ativo, criadoEm: a.criadoEm });
+// Permissões por área, conferidas no servidor (esconder no menu é só cortesia).
+const PERMISSOES_ADMIN = {
+  resumo: NIVEIS_ADMIN,
+  imoveis: ["geral", "editor"],
+  pagamentos: ["geral"],
+  moderacao: ["geral", "moderador"],
+  usuarios: ["geral"],
+  administradores: ["geral"],
+  carrossel: ["geral", "editor"],
+  emails: ["geral", "editor"],
+  leads: NIVEIS_ADMIN,
+  config: ["geral"],
+  senha: NIVEIS_ADMIN, // cada um troca a própria senha
+};
+const podeAdmin = (sessao, area) => sessao?.tipo === "admin" && (PERMISSOES_ADMIN[area] || []).includes(sessao.nivel || "geral");
+function areaAdminDaRota(rota) {
+  if (rota === "/api/admin/resumo") return "resumo";
+  if (rota.startsWith("/api/admin/imoveis")) return "imoveis";
+  if (rota.startsWith("/api/admin/pagamentos")) return "pagamentos";
+  if (rota.startsWith("/api/admin/moderacao")) return "moderacao";
+  if (rota.startsWith("/api/admin/administradores")) return "administradores";
+  if (rota.startsWith("/api/admin/usuarios")) return "usuarios";
+  if (rota.startsWith("/api/admin/carrossel")) return "carrossel";
+  if (rota.startsWith("/api/admin/emails")) return "emails";
+  if (rota.startsWith("/api/admin/leads")) return "leads";
+  if (rota.startsWith("/api/admin/config")) return "config";
+  if (rota === "/api/admin/senha") return "senha";
+  return null;
+}
+const tokenInstalacaoOk = (informado) => {
+  const esperado = process.env.INSTALL_TOKEN || "";
+  const dado = String(informado || "");
+  return !!esperado && dado.length === esperado.length &&
+    crypto.timingSafeEqual(Buffer.from(dado), Buffer.from(esperado));
+};
 
 const MIME = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".ico": "image/x-icon" };
 function servirArquivo(req, res, caminho) {
@@ -299,7 +337,7 @@ const server = http.createServer(async (req, res) => {
 
     // ===== upload (admin ou anunciante) =====
     if (rota === "/api/upload" && metodo === "POST") {
-      if (!ehAdmin && !usuarioLogado) return json(res, 401, { erro: "Faça login para enviar fotos." });
+      if ((!ehAdmin || !podeAdmin(sessao, "imoveis")) && !usuarioLogado) return json(res, 401, { erro: "Faça login para enviar fotos." });
       if (!rateLimit(req, "upload", 60, 3600e3)) return json(res, 429, { erro: "Muitos uploads. Aguarde." });
       const b = await lerJSON(req);
       const m = String(b.dadosBase64 || "").match(/^data:image\/[a-z+]+;base64,(.+)$/);
@@ -316,29 +354,47 @@ const server = http.createServer(async (req, res) => {
 
     // ===== admin: autenticação =====
     if (rota === "/api/admin/status" && metodo === "GET")
-      return json(res, 200, { configurado: !!db.admin, logado: ehAdmin, exigeToken: !db.admin });
+      return json(res, 200, { configurado: !!db.admin, logado: ehAdmin, exigeToken: !db.admin,
+        nome: ehAdmin ? (sessao.nome || sessao.usuario) : null, nivel: ehAdmin ? (sessao.nivel || "geral") : null });
     if (rota === "/api/admin/setup" && metodo === "POST") {
       if (!rateLimit(req, "setup", 5, 3600e3)) return json(res, 429, { erro: "Muitas tentativas." });
       if (db.admin) return json(res, 409, { erro: "Admin já configurado. Faça login." });
       const b = await lerJSON(req);
-      const tokenInstalacao = process.env.INSTALL_TOKEN || "";
-      if (!tokenInstalacao) return json(res, 503, { erro: "Defina INSTALL_TOKEN no servidor para criar o admin (ou ADMIN_USER/ADMIN_PASSWORD)." });
-      const okToken = String(b.token || "").length === tokenInstalacao.length &&
-        crypto.timingSafeEqual(Buffer.from(String(b.token)), Buffer.from(tokenInstalacao));
-      if (!okToken) return json(res, 403, { erro: "Token de instalação inválido." });
+      if (!process.env.INSTALL_TOKEN) return json(res, 503, { erro: "Defina INSTALL_TOKEN no servidor para criar o admin (ou ADMIN_USER/ADMIN_PASSWORD)." });
+      if (!tokenInstalacaoOk(b.token)) return json(res, 403, { erro: "Token de instalação inválido." });
       if (!senhaAdminForte(b.senha)) return json(res, 400, { erro: "Senha do admin: mínimo 12 caracteres, com letras e números." });
       db.admin = { usuario: limparTexto(b.usuario, 40) || "admin", ...novoHash(String(b.senha)) };
       saveDB(db);
-      const token = novaSessao({ tipo: "admin", usuario: db.admin.usuario });
+      const token = novaSessao({ tipo: "admin", id: "principal", usuario: db.admin.usuario, nome: db.admin.usuario, nivel: "geral" });
       return json(res, 201, { ok: true }, { "Set-Cookie": cookieSessao(req, token) });
     }
     if (rota === "/api/admin/login" && metodo === "POST") {
       if (!rateLimit(req, "login-admin", 10, 15 * 60e3)) return json(res, 429, { erro: "Muitas tentativas. Aguarde alguns minutos." });
       const b = await lerJSON(req);
       if (!db.admin) return json(res, 409, { erro: "Admin ainda não configurado." });
-      if (limparTexto(b.usuario, 40) !== db.admin.usuario || !confereSenha(b.senha, db.admin))
+      const login = limparTexto(b.usuario, 120);
+      if (login === db.admin.usuario && confereSenha(b.senha, db.admin)) {
+        const token = novaSessao({ tipo: "admin", id: "principal", usuario: db.admin.usuario, nome: db.admin.usuario, nivel: "geral" });
+        return json(res, 200, { ok: true, nivel: "geral" }, { "Set-Cookie": cookieSessao(req, token) });
+      }
+      const adm = db.administradores.find((a) => a.email === login.toLowerCase());
+      if (!adm || !adm.ativo || !confereSenha(b.senha, adm))
         return json(res, 401, { erro: "Usuário ou senha incorretos." });
-      const token = novaSessao({ tipo: "admin", usuario: db.admin.usuario });
+      const token = novaSessao({ tipo: "admin", id: adm.id, usuario: adm.email, nome: adm.nome, nivel: adm.nivel });
+      return json(res, 200, { ok: true, nivel: adm.nivel }, { "Set-Cookie": cookieSessao(req, token) });
+    }
+    // Redefinir o acesso do admin principal (senha esquecida): exige o
+    // INSTALL_TOKEN do servidor — o mesmo código do primeiro acesso.
+    if (rota === "/api/admin/redefinir-acesso" && metodo === "POST") {
+      if (!rateLimit(req, "redefinir-acesso", 5, 3600e3)) return json(res, 429, { erro: "Muitas tentativas." });
+      const b = await lerJSON(req);
+      if (!process.env.INSTALL_TOKEN) return json(res, 503, { erro: "Defina INSTALL_TOKEN no servidor para redefinir o acesso." });
+      if (!tokenInstalacaoOk(b.token)) return json(res, 403, { erro: "Token de instalação inválido." });
+      if (!senhaAdminForte(b.senha)) return json(res, 400, { erro: "Senha do admin: mínimo 12 caracteres, com letras e números." });
+      db.admin = { usuario: limparTexto(b.usuario, 40) || db.admin?.usuario || "admin", ...novoHash(String(b.senha)) };
+      saveDB(db);
+      for (const [token, s] of sessoes) if (s.tipo === "admin") sessoes.delete(token); // revoga sessões antigas
+      const token = novaSessao({ tipo: "admin", id: "principal", usuario: db.admin.usuario, nome: db.admin.usuario, nivel: "geral" });
       return json(res, 200, { ok: true }, { "Set-Cookie": cookieSessao(req, token) });
     }
     if (rota === "/api/admin/logout" && metodo === "POST") {
@@ -349,6 +405,9 @@ const server = http.createServer(async (req, res) => {
     // ===== admin: gestão =====
     if (rota.startsWith("/api/admin/")) {
       if (!ehAdmin) return json(res, 401, { erro: "Faça login para continuar." });
+      const area = areaAdminDaRota(rota);
+      if (!area || !podeAdmin(sessao, area))
+        return json(res, 403, { erro: "Seu nível de acesso não permite esta área do painel." });
       if (rota === "/api/admin/resumo" && metodo === "GET") return json(res, 200, {
         imoveis: db.imoveis.length, ativos: db.imoveis.filter((i) => i.status === "ativo").length,
         leads: db.leads.length, leadsNovos: db.leads.filter((l) => l.status === "novo").length,
@@ -416,6 +475,50 @@ const server = http.createServer(async (req, res) => {
         if (b.isento !== undefined) u.isento = !!b.isento;
         saveDB(db); return json(res, 200, usuarioPublico(u));
       }
+      // administradores da equipe (só nível geral; permissão conferida acima)
+      if (rota === "/api/admin/administradores" && metodo === "GET")
+        return json(res, 200, db.administradores.map(adminPublico));
+      if (rota === "/api/admin/administradores" && metodo === "POST") {
+        const b = await lerJSON(req);
+        const nome = limparTexto(b.nome, 120), email = limparTexto(b.email, 120).toLowerCase();
+        if (!nome || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))
+          return json(res, 400, { erro: "Informe nome e e-mail válido (o e-mail é o login)." });
+        if (!NIVEIS_ADMIN.includes(b.nivel)) return json(res, 400, { erro: "Nível inválido: geral, editor ou moderador." });
+        if (!senhaAdminForte(b.senha)) return json(res, 400, { erro: "Senha inicial: mínimo 12 caracteres, com letras e números." });
+        if (db.administradores.some((a) => a.email === email) || email === db.admin.usuario)
+          return json(res, 409, { erro: "Já existe administrador com esse login." });
+        const adm = { id: idNovo("AD-"), nome, email, nivel: b.nivel, ativo: true, ...novoHash(String(b.senha)), criadoEm: new Date().toISOString() };
+        db.administradores.push(adm); saveDB(db);
+        return json(res, 201, adminPublico(adm));
+      }
+      const mAdm = rota.match(/^\/api\/admin\/administradores\/(.+)$/);
+      if (mAdm && metodo === "PUT") {
+        const adm = db.administradores.find((a) => a.id === decodeURIComponent(mAdm[1]));
+        if (!adm) return json(res, 404, { erro: "Administrador não encontrado." });
+        const b = await lerJSON(req);
+        if (b.nome !== undefined && limparTexto(b.nome, 120)) adm.nome = limparTexto(b.nome, 120);
+        if (b.nivel !== undefined) {
+          if (!NIVEIS_ADMIN.includes(b.nivel)) return json(res, 400, { erro: "Nível inválido: geral, editor ou moderador." });
+          adm.nivel = b.nivel;
+        }
+        if (b.ativo !== undefined) adm.ativo = !!b.ativo;
+        if (b.senha !== undefined && b.senha !== "") {
+          if (!senhaAdminForte(b.senha)) return json(res, 400, { erro: "Nova senha: mínimo 12 caracteres, com letras e números." });
+          Object.assign(adm, novoHash(String(b.senha)));
+        }
+        saveDB(db);
+        // Mudança de nível/ativação/senha vale já: encerra as sessões dessa pessoa.
+        for (const [token, s] of sessoes) if (s.tipo === "admin" && s.id === adm.id) sessoes.delete(token);
+        return json(res, 200, adminPublico(adm));
+      }
+      if (mAdm && metodo === "DELETE") {
+        const antes = db.administradores.length;
+        db.administradores = db.administradores.filter((a) => a.id !== decodeURIComponent(mAdm[1]));
+        if (db.administradores.length === antes) return json(res, 404, { erro: "Administrador não encontrado." });
+        saveDB(db);
+        for (const [token, s] of sessoes) if (s.tipo === "admin" && s.id === decodeURIComponent(mAdm[1])) sessoes.delete(token);
+        return json(res, 200, { ok: true });
+      }
       // carrossel
       if (rota === "/api/admin/carrossel" && metodo === "GET") return json(res, 200, db.carrossel);
       if (rota === "/api/admin/carrossel" && metodo === "POST") {
@@ -461,6 +564,7 @@ const server = http.createServer(async (req, res) => {
         saveDB(db); return json(res, 200, lead);
       }
       if (mLead && metodo === "DELETE") {
+        if (!podeAdmin(sessao, "config")) return json(res, 403, { erro: "Só o administrador geral exclui leads." });
         db.leads = db.leads.filter((l) => l.id !== decodeURIComponent(mLead[1]));
         saveDB(db); return json(res, 200, { ok: true });
       }
@@ -479,11 +583,15 @@ const server = http.createServer(async (req, res) => {
       }
       if (rota === "/api/admin/senha" && metodo === "POST") {
         const b = await lerJSON(req);
-        if (!confereSenha(b.atual, db.admin)) return json(res, 401, { erro: "Senha atual incorreta." });
+        const registro = sessao.id === "principal" || !sessao.id
+          ? db.admin
+          : db.administradores.find((a) => a.id === sessao.id);
+        if (!registro || !confereSenha(b.atual, registro)) return json(res, 401, { erro: "Senha atual incorreta." });
         if (!senhaAdminForte(b.nova)) return json(res, 400, { erro: "Nova senha: mínimo 12 caracteres, com letras e números." });
-        db.admin = { ...db.admin, ...novoHash(String(b.nova)) };
+        Object.assign(registro, novoHash(String(b.nova)));
         saveDB(db);
-        for (const [token, s] of sessoes) if (s.tipo === "admin") sessoes.delete(token); // revoga todas
+        for (const [token, s] of sessoes)
+          if (s.tipo === "admin" && (s.id === sessao.id || (!s.id && sessao.id === "principal"))) sessoes.delete(token);
         return json(res, 200, { ok: true, relogin: true }, { "Set-Cookie": "gr_sessao=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0" });
       }
       return json(res, 404, { erro: "Rota não encontrada." });

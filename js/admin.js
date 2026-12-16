@@ -23,29 +23,64 @@ async function telaLogin() {
   app.innerHTML = `<div class="login-caixa">
     <img src="assets/logo-gri.jpg" alt="Grupo Reis">
     <h2>${primeiro ? "Primeiro acesso" : "Painel Administrativo"}</h2>
-    <p>${primeiro ? "Crie o administrador com o token de instalação definido no servidor (INSTALL_TOKEN). Senha: mínimo 12 caracteres, com letras e números." : "Entre para gerenciar o portal."}</p>
+    <p>${primeiro ? "Crie o administrador com o token de instalação definido no servidor (INSTALL_TOKEN). Senha: mínimo 12 caracteres, com letras e números." : "Entre para gerenciar o portal. Administradores da equipe entram com o e-mail cadastrado."}</p>
     <form id="formLogin">
-      <div class="campo"><label>Usuário</label><input name="usuario" required autocomplete="username" placeholder="admin"></div>
+      <div class="campo"><label>Usuário ou e-mail</label><input name="usuario" required autocomplete="username" placeholder="admin"></div>
       <div class="campo"><label>Senha</label><input name="senha" type="password" required autocomplete="${primeiro ? "new-password" : "current-password"}"></div>
       ${primeiro ? `<div class="campo"><label>Token de instalação</label><input name="token" type="password" required></div>` : ""}
       <button class="btn" style="width:100%" type="submit">${primeiro ? "Criar acesso e entrar" : "Entrar"}</button>
       <p class="erro" id="loginErro"></p>
-    </form></div>`;
+    </form>
+    ${primeiro ? "" : `<p style="text-align:center;margin-top:14px"><a href="#" id="linkEsqueci">Esqueci minha senha</a></p>
+    <form id="formRedefinir" style="display:none;margin-top:10px">
+      <p>Redefina o acesso do administrador principal com o token de instalação do servidor (INSTALL_TOKEN). As sessões antigas são encerradas.</p>
+      <div class="campo"><label>Usuário</label><input name="usuario" required autocomplete="username" placeholder="admin"></div>
+      <div class="campo"><label>Nova senha (mín. 12 caracteres, letras e números)</label><input name="senha" type="password" required autocomplete="new-password"></div>
+      <div class="campo"><label>Token de instalação</label><input name="token" type="password" required></div>
+      <button class="btn btn-contorno" style="width:100%" type="submit">Redefinir acesso e entrar</button>
+      <p class="erro" id="redefinirErro"></p>
+    </form>`}</div>`;
   document.getElementById("formLogin").addEventListener("submit", async (e) => {
     e.preventDefault();
     try { await api(primeiro ? "/api/admin/setup" : "/api/admin/login", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(e.target))) }); telaResumo(); }
     catch (err) { document.getElementById("loginErro").textContent = err.message; }
   });
+  const linkEsqueci = document.getElementById("linkEsqueci");
+  if (linkEsqueci) {
+    linkEsqueci.addEventListener("click", (e) => {
+      e.preventDefault();
+      const form = document.getElementById("formRedefinir");
+      form.style.display = form.style.display === "none" ? "block" : "none";
+    });
+    document.getElementById("formRedefinir").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try { await api("/api/admin/redefinir-acesso", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(e.target))) }); telaResumo(); }
+      catch (err) { document.getElementById("redefinirErro").textContent = err.message; }
+    });
+  }
 }
+const ABAS_POR_NIVEL = {
+  geral: ["resumo", "imoveis", "pagamentos", "moderacao", "usuarios", "administradores", "carrossel", "emails", "leads", "config"],
+  editor: ["resumo", "imoveis", "carrossel", "emails", "leads"],
+  moderador: ["resumo", "moderacao", "leads"],
+};
+let MEU_NIVEL = "geral";
 function mostrarMenu() {
   menu.style.display = "flex";
+  api("/api/admin/status").then((st) => {
+    MEU_NIVEL = st.nivel || "geral";
+    const permitidas = ABAS_POR_NIVEL[MEU_NIVEL] || ABAS_POR_NIVEL.geral;
+    menu.querySelectorAll("[data-aba]").forEach((a) => {
+      a.style.display = permitidas.includes(a.dataset.aba) ? "" : "none";
+    });
+  }).catch(() => {});
   api("/api/admin/resumo").then((r) => {
     const badge = document.getElementById("badgeLeads");
     badge.style.display = r.leadsNovos ? "inline-block" : "none";
     badge.textContent = r.leadsNovos;
   }).catch(() => {});
 }
-const TELAS = { resumo: telaResumo, imoveis: telaImoveis, pagamentos: telaPagamentos, moderacao: telaModeracao, usuarios: telaUsuarios, carrossel: telaCarrossel, emails: telaEmails, leads: telaLeads, config: telaConfig };
+const TELAS = { resumo: telaResumo, imoveis: telaImoveis, pagamentos: telaPagamentos, moderacao: telaModeracao, usuarios: telaUsuarios, administradores: telaAdministradores, carrossel: telaCarrossel, emails: telaEmails, leads: telaLeads, config: telaConfig };
 menu.addEventListener("click", (e) => {
   const aba = e.target.dataset?.aba;
   if (!aba) return;
@@ -210,6 +245,61 @@ async function telaUsuarios() {
   app.querySelectorAll("[data-usu]").forEach((b) => b.addEventListener("click", async () => {
     await api("/api/admin/usuarios/" + encodeURIComponent(b.dataset.usu), { method: "PUT", body: JSON.stringify({ [b.dataset.campo]: b.dataset.valor === "1" }) });
     telaUsuarios();
+  }));
+}
+
+const ROTULO_NIVEL = { geral: "Geral (tudo)", editor: "Editor (imóveis, carrossel, e-mails, leads)", moderador: "Moderador (moderação e leads)" };
+async function telaAdministradores() {
+  mostrarMenu();
+  const lista = await api("/api/admin/administradores");
+  app.innerHTML = `<h2>Administradores do <em>painel</em></h2>
+    <p class="sub">Pessoas da equipe com acesso ao painel. O e-mail é o login. Níveis: <strong>geral</strong> faz tudo (inclusive pagamentos, usuários, configurações e administradores); <strong>editor</strong> cuida de imóveis, carrossel, e-mails e leads; <strong>moderador</strong> aprova anúncios e trata leads. As permissões são conferidas no servidor.</p>
+    <form class="formulario" id="formNovoAdmin" style="max-width:820px;margin-bottom:28px">
+      <h3 style="margin-bottom:14px">+ Criar administrador</h3>
+      <div class="duas">
+        <div class="campo"><label>Nome *</label><input name="nome" required></div>
+        <div class="campo"><label>E-mail (login) *</label><input name="email" type="email" required></div>
+      </div>
+      <div class="duas">
+        <div class="campo"><label>Senha inicial (mín. 12 caracteres, letras e números) *</label><input name="senha" type="password" required autocomplete="new-password"></div>
+        <div class="campo"><label>Nível de permissão</label><select name="nivel">
+          ${Object.entries(ROTULO_NIVEL).map(([v, r]) => `<option value="${v}">${r}</option>`).join("")}
+        </select></div>
+      </div>
+      <button class="btn" type="submit">Criar administrador</button>
+      <p class="erro" id="novoAdminErro"></p><p class="ok-msg" id="novoAdminOk"></p>
+    </form>
+    <div class="tabela-wrap"><table><thead><tr><th>Nome</th><th>Login</th><th>Nível</th><th>Ativo</th><th>Ações</th></tr></thead>
+    <tbody>${lista.map((a) => `<tr><td><strong>${esc(a.nome)}</strong></td><td>${esc(a.email)}</td>
+      <td><select data-nivel="${esc(a.id)}" style="padding:7px;border-radius:8px;background:var(--preto3);color:var(--texto);border:1px solid var(--linha)">
+        ${Object.entries(ROTULO_NIVEL).map(([v, r]) => `<option value="${v}" ${v === a.nivel ? "selected" : ""}>${r}</option>`).join("")}
+      </select></td>
+      <td><span class="pilula ${a.ativo ? "ativo" : "inativo"}">${a.ativo ? "ativo" : "desativado"}</span></td>
+      <td><div class="acoes-linha">
+        <button class="btn btn-contorno btn-mini" data-admin-ativo="${esc(a.id)}" data-valor="${a.ativo ? 0 : 1}">${a.ativo ? "Desativar" : "Ativar"}</button>
+        <button class="btn btn-perigo btn-mini" data-admin-remover="${esc(a.id)}">Remover</button>
+      </div></td></tr>`).join("") || `<tr><td colspan="5">Nenhum administrador da equipe ainda. Só o administrador principal tem acesso.</td></tr>`}
+    </tbody></table></div>`;
+  document.getElementById("formNovoAdmin").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const adm = await api("/api/admin/administradores", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
+      document.getElementById("novoAdminOk").textContent = `✅ ${adm.nome} criado(a) como ${adm.nivel}. Login: ${adm.email}`;
+      setTimeout(telaAdministradores, 900);
+    } catch (err) { document.getElementById("novoAdminErro").textContent = err.message; }
+  });
+  app.querySelectorAll("[data-nivel]").forEach((sel) => sel.addEventListener("change", async () => {
+    await api("/api/admin/administradores/" + encodeURIComponent(sel.dataset.nivel), { method: "PUT", body: JSON.stringify({ nivel: sel.value }) });
+    telaAdministradores();
+  }));
+  app.querySelectorAll("[data-admin-ativo]").forEach((b) => b.addEventListener("click", async () => {
+    await api("/api/admin/administradores/" + encodeURIComponent(b.dataset.adminAtivo), { method: "PUT", body: JSON.stringify({ ativo: b.dataset.valor === "1" }) });
+    telaAdministradores();
+  }));
+  app.querySelectorAll("[data-admin-remover]").forEach((b) => b.addEventListener("click", async () => {
+    if (!confirm("Remover este administrador do painel?")) return;
+    await api("/api/admin/administradores/" + encodeURIComponent(b.dataset.adminRemover), { method: "DELETE" });
+    telaAdministradores();
   }));
 }
 
