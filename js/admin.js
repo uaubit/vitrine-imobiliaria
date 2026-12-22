@@ -135,7 +135,7 @@ async function telaImoveis() {
 
 function formImovel(i) {
   const novo = !i;
-  i = i || { id: "", titulo: "", finalidade: "venda", tipo: "casa", preco: "", cidade: "Belo Horizonte", bairro: "", endereco: "", quartos: 0, banheiros: 0, vagas: 0, area: 0, fotos: [], videoYoutube: "", descricao: "", destaque: false, exemplo: false, paredeCadastro: true, fotosLivres: 2, status: "ativo" };
+  i = i || { id: "", titulo: "", finalidade: "venda", tipo: "casa", preco: "", cidade: "Belo Horizonte", bairro: "", endereco: "", quartos: 0, banheiros: 0, vagas: 0, area: 0, fotos: [], videoYoutube: "", videoVisitaVirtual: "", descricao: "", destaque: false, exemplo: false, paredeCadastro: true, fotosLivres: 2, status: "ativo" };
   const sel = (v, a) => v === a ? "selected" : "";
   const fundo = document.createElement("div");
   fundo.className = "modal-fundo";
@@ -161,7 +161,8 @@ function formImovel(i) {
       <div class="campo cheio"><label>Fotos — URLs, uma por linha (a 1ª é a capa)</label>
         <textarea name="fotos" id="campoFotos" rows="4">${esc((i.fotos || []).join("\n"))}</textarea>
         <input type="file" id="arquivoFoto" accept="image/png,image/jpeg,image/webp" style="margin-top:8px"></div>
-      <div class="campo cheio"><label>Vídeo do YouTube (link)</label><input name="videoYoutube" value="${esc(i.videoYoutube || "")}"></div>
+      <div class="campo cheio"><label>Vídeo curto do YouTube (link)</label><input name="videoYoutube" value="${esc(i.videoYoutube || "")}"></div>
+      <div class="campo cheio"><label>Visita virtual — vídeo longo/profissional (link, só cadastrados veem)</label><input name="videoVisitaVirtual" value="${esc(i.videoVisitaVirtual || "")}"></div>
       <div class="campo cheio"><label>Descrição</label><textarea name="descricao" rows="4">${esc(i.descricao)}</textarea></div>
     </div><p class="erro" id="formErro"></p>
     <div class="rodape-form"><button type="button" class="btn btn-contorno" id="btnCancelar">Cancelar</button>
@@ -422,6 +423,8 @@ async function telaConfig() {
       ${campo("casaPropriaTitulo", "Título da página", c.casaPropriaTitulo)}
       <div class="campo"><label>Texto (sem prometer entrada nem data)</label><textarea name="casaPropriaTexto" rows="4">${esc(c.casaPropriaTexto)}</textarea></div>
       ${campo("casaPropriaVideo", "Vídeo explicativo do YouTube (link)", c.casaPropriaVideo)}
+      ${campo("casaPropriaVisitaVirtualVideo", "Visita virtual 3D da casa modelo — vídeo (link)", c.casaPropriaVisitaVirtualVideo)}
+      <div class="campo"><label>Texto da visita virtual 3D (sem prometer entrada, contemplação ou prazo)</label><textarea name="casaPropriaVisitaVirtualTexto" rows="3">${esc(c.casaPropriaVisitaVirtualTexto || "")}</textarea></div>
       <h3 style="margin:22px 0 12px">Envio de e-mails</h3>
       <div class="duas">
         <div class="campo"><label>Plataforma</label><select name="emailPlataforma">

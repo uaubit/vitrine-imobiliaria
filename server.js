@@ -41,6 +41,8 @@ const CONFIG_PADRAO = {
   casaPropriaTitulo: "Projeto Casa Própria",
   casaPropriaTexto: "Um grupo de pessoas se organizando juntas para conquistar a casa própria. As condições completas são apresentadas e confirmadas por escrito antes de qualquer assinatura. Deixe seus dados ou chame no WhatsApp para saber como funciona.",
   casaPropriaVideo: "",
+  casaPropriaVisitaVirtualVideo: "",
+  casaPropriaVisitaVirtualTexto: "Conheça a casa modelo em 3D: a estrutura do sistema construtivo e como ela fica por dentro, cômodo por cômodo, para você já se imaginar morando nela.",
   emailPlataforma: "resend", emailRemetente: "atendimento@gruporeisimobiliario.com.br", emailResponderPara: "atendimento@gruporeisimobiliario.com.br",
 };
 function seedImoveis() {
@@ -67,7 +69,7 @@ function loadDB() {
   for (const i of db.imoveis) {
     i.fotos ||= i.foto ? [i.foto] : [];
     i.foto = i.fotos[0] || i.foto || "";
-    i.videoYoutube ||= ""; i.paredeCadastro = i.paredeCadastro !== false;
+    i.videoYoutube ||= ""; i.videoVisitaVirtual ||= ""; i.paredeCadastro = i.paredeCadastro !== false;
     i.fotosLivres = Number(i.fotosLivres ?? 2);
     i.exemplo = !!i.exemplo; i.anuncianteId ||= null;
     i.endereco ||= ""; i.status ||= "ativo";
@@ -174,6 +176,7 @@ function validarImovel(b, existente) {
     endereco: limparTexto(b.endereco, 200),
     quartos: numero(b.quartos), banheiros: numero(b.banheiros), vagas: numero(b.vagas), area: numero(b.area),
     fotos, foto: fotos[0] || "", videoYoutube: limparTexto(b.videoYoutube, 300),
+    videoVisitaVirtual: limparTexto(b.videoVisitaVirtual, 300),
     descricao: limparTexto(b.descricao, 4000), destaque: !!b.destaque, exemplo: !!b.exemplo,
     paredeCadastro: b.paredeCadastro !== false && b.paredeCadastro !== "false",
     fotosLivres: Math.max(0, Math.min(20, numero(b.fotosLivres ?? 2))),
@@ -183,12 +186,18 @@ function validarImovel(b, existente) {
   };
 }
 // Parede de cadastro aplicada no servidor: visitante não recebe o conteúdo bloqueado.
+// A visita virtual (vídeo longo) é sempre só para cadastrados: sem login, o link
+// nem sai do servidor — vai apenas o aviso de que ela existe (temVisitaVirtual).
+// Anúncio antigo sem campo próprio reaproveita o vídeo do imóvel como visita.
 function imovelPublico(i, logado) {
   const base = { ...i };
-  if (logado || !i.paredeCadastro) return { ...base, bloqueado: false };
+  const visita = i.videoVisitaVirtual || i.videoYoutube || "";
+  if (logado) return { ...base, videoVisitaVirtual: visita, temVisitaVirtual: !!visita, visitaVirtualBloqueada: false, bloqueado: false };
+  const travaVisita = { videoVisitaVirtual: "", temVisitaVirtual: !!visita, visitaVirtualBloqueada: !!visita };
+  if (!i.paredeCadastro) return { ...base, ...travaVisita, bloqueado: false };
   const livres = i.fotos.slice(0, i.fotosLivres);
   return {
-    ...base, fotos: livres, foto: livres[0] || "", totalFotos: i.fotos.length,
+    ...base, ...travaVisita, fotos: livres, foto: livres[0] || "", totalFotos: i.fotos.length,
     descricao: i.descricao.slice(0, 160) + (i.descricao.length > 160 ? "…" : ""),
     videoYoutube: "", endereco: "", quartos: 0, banheiros: 0, vagas: 0, area: 0, bloqueado: true,
   };
@@ -576,7 +585,7 @@ const server = http.createServer(async (req, res) => {
           if (b[campo] === undefined) continue;
           if (campo === "taxaPublicacao" || campo === "carrosselVelocidade") db.config[campo] = numero(b[campo]);
           else if (campo === "carrosselAtivo") db.config[campo] = !!b[campo];
-          else db.config[campo] = limparTexto(b[campo], campo === "casaPropriaTexto" ? 4000 : 600);
+          else db.config[campo] = limparTexto(b[campo], campo === "casaPropriaTexto" ? 4000 : campo === "casaPropriaVisitaVirtualTexto" ? 2000 : 600);
         }
         db.config.whatsapp = db.config.whatsapp.replace(/\D/g, "");
         saveDB(db); return json(res, 200, db.config);

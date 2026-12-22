@@ -198,3 +198,9 @@ html[data-theme="claro"]{
 .faixa .texto p,.faixa ul,.parede p{color:#cfc9ba}
 html[data-theme="claro"] .busca{box-shadow:0 18px 50px rgba(60,50,20,.18)}
 html[data-theme="claro"] .card,html[data-theme="claro"] .servico,html[data-theme="claro"] .filtros,html[data-theme="claro"] .formulario,html[data-theme="claro"] .detalhe-info,html[data-theme="claro"] .contato-info,html[data-theme="claro"] .caracteristica{box-shadow:0 6px 22px rgba(60,50,20,.08)}
+
+/* ---------- visita virtual ---------- */
+.abas-imovel{margin:22px 0 6px;scroll-margin-top:96px}
+.visita-capa{min-height:300px;border-radius:var(--raio);border:1px solid var(--linha);background-size:cover;background-position:center;display:flex;align-items:center;justify-content:center;margin:18px 0}
+.visita-casa{scroll-margin-top:96px}
+@media(max-width:640px){.visita-capa{min-height:210px}}

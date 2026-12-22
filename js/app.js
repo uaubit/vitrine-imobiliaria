@@ -3,6 +3,11 @@ const app = document.getElementById("app");
 let IMOVEIS_ATUAIS = [];
 let CONFIG = typeof EMPRESA !== "undefined" ? { ...EMPRESA } : {};
 let EU = null;
+// Rolagem: imóvel abre como página normal, sempre pelo topo; "Voltar aos
+// imóveis" retorna à vitrine na posição em que a pessoa estava.
+let hashAtual = location.hash || "#/";
+let retornoVitrine = null; // {hash, y} da vitrine/home antes de abrir o imóvel
+let scrollParaRestaurar = null;
 const favoritos = new Set(JSON.parse(localStorage.getItem("gr_favoritos") || "[]"));
 const fmtPreco = (i) => Number(i.preco || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 }) + (i.finalidade === "aluguel" ? " <small>/mês</small>" : "");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -181,25 +186,44 @@ function paginaImoveis(params) {
   ligarFavoritos();
 }
 
-async function paginaDetalhe(id) {
+async function paginaDetalhe(id, params) {
   let i;
   try { i = await api("/api/imoveis/" + encodeURIComponent(id)); }
   catch { app.innerHTML = `<section class="secao"><div class="vazio">Imóvel não encontrado. <a href="#/imoveis">Ver todos</a></div></section>`; return; }
   document.title = `${i.titulo} — Grupo Reis Imobiliário`;
   const msg = `Olá! Tenho interesse no imóvel ${i.id} — ${i.titulo} (${i.bairro}, ${i.cidade}). Pode me passar mais informações?`;
   const vid = youtubeId(i.videoYoutube);
+  const vidVisita = youtubeId(i.videoVisitaVirtual);
+  const abaInicial = params && params.get("aba") === "visita" ? "visita" : "detalhes";
   const parecidos = IMOVEIS_ATUAIS.filter((x) => x.id !== i.id && x.finalidade === i.finalidade && x.status === "ativo").slice(0, 3);
+  const visitaHTML = i.visitaVirtualBloqueada
+    ? `<div class="parede visita-travada"><h3>🔒 Visita virtual liberada após o cadastro</h3>
+        <p>Faça o cadastro gratuito e assista ao vídeo completo deste imóvel, cômodo por cômodo, aqui mesmo na página.</p>
+        <a class="btn" href="#/entrar" data-retorno-visita="${esc(i.id)}">Cadastrar grátis e assistir</a></div>`
+    : vidVisita
+      ? `<p>Vídeo completo do imóvel, cômodo por cômodo. Clique para iniciar a visita virtual sem sair desta página.</p>
+        <div class="visita-capa" id="visitaCapa" style="background-image:linear-gradient(rgba(11,11,13,.45),rgba(11,11,13,.78)),url('${esc(fotoDe(i))}')">
+          <button class="btn" id="btnIniciarVisita" type="button">▶ Iniciar visita virtual</button></div>
+        <div id="visitaPlayer"></div>`
+      : `<div class="parede"><h3>Visita virtual em preparação</h3>
+        <p>Estamos preparando o vídeo completo deste imóvel. Enquanto isso, chame no WhatsApp que mostramos tudo para você.</p>
+        <a class="btn btn-verde" target="_blank" rel="noopener" href="${whatsLink(msg)}">💬 WhatsApp ${esc(CONFIG.whatsappExibicao || "")}</a></div>`;
   app.innerHTML = `<section class="secao">
-    <a class="voltar" href="#/imoveis">← Voltar para a lista</a>
+    <a class="voltar" href="#/imoveis" id="btnVoltarImoveis">← Voltar aos imóveis</a>
     <div class="detalhe"><div class="detalhe-texto">
       <div class="detalhe-foto"><img id="fotoPrincipal" src="${esc(fotoDe(i))}" alt="${esc(i.titulo)}"></div>
       <div class="miniaturas">${(i.fotos || []).map((f) => `<img src="${esc(f)}" data-foto="${esc(f)}" alt="Foto do imóvel">`).join("")}
       ${i.bloqueado ? `<a class="miniatura-bloqueada" href="#/entrar">🔒 +${Math.max(0, (i.totalFotos || 0) - (i.fotos || []).length)} fotos<br><small>cadastre-se grátis</small></a>` : ""}</div>
       <h2 style="margin-top:24px">${esc(i.titulo)} ${i.exemplo ? '<span class="selo" style="position:static">Imóvel de exemplo</span>' : ""}</h2>
       <p>📍 ${esc(i.bairro)} · ${esc(i.cidade)}${i.endereco ? " — " + esc(i.endereco) : ""} · ${ROTULO_TIPO[i.tipo] || esc(i.tipo)} · Código ${esc(i.id)}</p>
+      <div class="abas abas-imovel" id="abasImovel" role="tablist">
+        <button type="button" class="aba ${abaInicial === "detalhes" ? "ativa" : ""}" data-aba="detalhes" role="tab">Detalhes</button>
+        <button type="button" class="aba ${abaInicial === "visita" ? "ativa" : ""}" data-aba="visita" role="tab">Visita virtual${i.visitaVirtualBloqueada ? " 🔒" : ""}</button>
+      </div>
+      <div id="painelDetalhes" ${abaInicial === "visita" ? "hidden" : ""}>
       ${i.bloqueado ? `<div class="parede"><h3>🔒 Cadastre-se gratuitamente para ver tudo</h3>
-        <p>Todas as fotos, descrição completa, características, endereço e o vídeo deste imóvel são liberados após o cadastro gratuito.</p>
-        <a class="btn" href="#/entrar">Cadastrar grátis</a></div>` : `
+        <p>Todas as fotos, descrição completa, características, endereço, o vídeo e a visita virtual deste imóvel são liberados após o cadastro gratuito.</p>
+        <a class="btn" href="#/entrar" data-retorno-visita="${esc(i.id)}">Cadastrar grátis</a></div>` : `
       <div class="caracteristicas">
         ${i.quartos ? `<div class="caracteristica"><strong>${i.quartos}</strong><span>Quartos</span></div>` : ""}
         ${i.banheiros ? `<div class="caracteristica"><strong>${i.banheiros}</strong><span>Banheiros</span></div>` : ""}
@@ -209,6 +233,8 @@ async function paginaDetalhe(id) {
       <p>${esc(i.descricao)}</p>
       ${vid ? `<div class="video-embed"><iframe src="https://www.youtube-nocookie.com/embed/${vid}" title="Vídeo do imóvel" allowfullscreen loading="lazy"></iframe></div>` : ""}
       ${i.finalidade === "aluguel" ? "<p>Garantia locatícia por <strong>caução</strong> ou <strong>seguro-fiança</strong>. Trabalhamos sem fiador, com análise rápida.</p>" : ""}
+      </div>
+      <div id="painelVisita" ${abaInicial === "detalhes" ? "hidden" : ""}>${visitaHTML}</div>
     </div>
     <aside class="detalhe-info"><div class="card-preco">${fmtPreco(i)}</div>
       <p style="color:var(--texto-suave)">${i.finalidade === "venda" ? "À venda" : "Para alugar"} · ${esc(i.bairro)}, ${esc(i.cidade)}</p>
@@ -219,6 +245,32 @@ async function paginaDetalhe(id) {
     ${parecidos.length ? `<h2 style="margin-top:56px">Você também pode <em>gostar</em></h2><div class="grade" style="margin-top:24px">${parecidos.map(cardImovel).join("")}</div>` : ""}
   </section>`;
   app.querySelectorAll("[data-foto]").forEach((img) => img.addEventListener("click", () => document.getElementById("fotoPrincipal").src = img.dataset.foto));
+  // Cadastro a partir da visita travada volta direto para a visita liberada.
+  app.querySelectorAll("[data-retorno-visita]").forEach((a) => a.addEventListener("click", () => sessionStorage.setItem("gr_retorno_visita", a.dataset.retornoVisita)));
+  const abas = document.getElementById("abasImovel");
+  const trocarAba = (nome, fixar) => {
+    abas.querySelectorAll("[data-aba]").forEach((b) => b.classList.toggle("ativa", b.dataset.aba === nome));
+    document.getElementById("painelDetalhes").hidden = nome !== "detalhes";
+    document.getElementById("painelVisita").hidden = nome !== "visita";
+    if (fixar) abas.scrollIntoView({ block: "start" });
+  };
+  abas.querySelectorAll("[data-aba]").forEach((b) => b.addEventListener("click", () => trocarAba(b.dataset.aba, true)));
+  const btnVisita = document.getElementById("btnIniciarVisita");
+  if (btnVisita) btnVisita.addEventListener("click", () => {
+    document.getElementById("visitaCapa").hidden = true;
+    document.getElementById("visitaPlayer").innerHTML = `<div class="video-embed"><iframe src="https://www.youtube-nocookie.com/embed/${vidVisita}?autoplay=1" title="Visita virtual do imóvel" allowfullscreen allow="autoplay; encrypted-media"></iframe></div>`;
+  });
+  document.getElementById("btnVoltarImoveis").addEventListener("click", (e) => {
+    if (!retornoVitrine) return; // sem origem conhecida, segue o link para a vitrine
+    e.preventDefault();
+    scrollParaRestaurar = retornoVitrine.y;
+    if (location.hash === retornoVitrine.hash) { rotear(); }
+    else location.hash = retornoVitrine.hash;
+  });
+  // Página normal, rolagem única: abre sempre pelo topo (foto principal),
+  // exceto voltando do cadastro, que cai direto na visita liberada.
+  if (abaInicial === "visita") abas.scrollIntoView({ block: "start" });
+  else window.scrollTo(0, 0);
   ligarFavoritos();
 }
 
@@ -236,9 +288,21 @@ function paginaServicos() {
 
 function paginaCasaPropria() {
   const vid = youtubeId(CONFIG.casaPropriaVideo);
+  const vidVisita = youtubeId(CONFIG.casaPropriaVisitaVirtualVideo);
   app.innerHTML = `<section class="secao"><h2>${esc(CONFIG.casaPropriaTitulo || "Projeto Casa Própria")}</h2>
     <p class="sub">${esc(CONFIG.casaPropriaTexto || "")}</p>
+    <p><button class="btn btn-contorno" type="button" id="btnVisitaCasaModelo">🏠 Visita virtual da casa modelo</button></p>
     ${vid ? `<div class="video-embed" style="max-width:820px"><iframe src="https://www.youtube-nocookie.com/embed/${vid}" title="Vídeo do Projeto Casa Própria" allowfullscreen loading="lazy"></iframe></div>` : ""}
+    <div id="visitaVirtualCasa" class="visita-casa">
+      <h3 style="margin:32px 0 10px">Visita virtual — casa modelo em 3D</h3>
+      <p class="sub">${esc(CONFIG.casaPropriaVisitaVirtualTexto || "Conheça a casa modelo em 3D: a estrutura e como ela fica por dentro.")}</p>
+      ${vidVisita
+        ? `<div class="video-embed" style="max-width:820px"><iframe src="https://www.youtube-nocookie.com/embed/${vidVisita}" title="Visita virtual da casa modelo em 3D" allowfullscreen loading="lazy"></iframe></div>`
+        : `<div class="parede" style="max-width:820px"><h3>Visita virtual em preparação</h3>
+            <p>Estamos preparando o vídeo em 3D da casa modelo, mostrando a estrutura e o interior. Enquanto isso, chame no WhatsApp para conhecer o projeto.</p>
+            <a class="btn btn-verde" target="_blank" rel="noopener" href="${whatsLink("Olá! Quero conhecer o Projeto Casa Própria e a casa modelo.")}">💬 WhatsApp ${esc(CONFIG.whatsappExibicao || "0800 590 0466")}</a></div>`}
+      <p style="color:var(--texto-suave);font-size:.9rem">A visita virtual é ilustrativa e não promete valor de entrada, contemplação nem prazo de entrega. As condições completas são apresentadas e confirmadas por escrito antes de qualquer assinatura.</p>
+    </div>
     <div class="contato-grade" style="margin-top:32px">
       <form class="formulario" id="formCasaPropria">
         <h3 style="margin-bottom:16px">Quero saber como funciona</h3>
@@ -255,6 +319,8 @@ function paginaCasaPropria() {
         <p><a class="btn btn-verde" target="_blank" rel="noopener" href="${whatsLink("Olá! Quero saber como funciona o Projeto Casa Própria.")}">💬 WhatsApp ${esc(CONFIG.whatsappExibicao || "")}</a></p>
         <p>As condições completas são apresentadas e confirmadas por escrito antes de qualquer assinatura.</p></aside>
     </div></section>`;
+  document.getElementById("btnVisitaCasaModelo").addEventListener("click", () =>
+    document.getElementById("visitaVirtualCasa").scrollIntoView({ block: "start" }));
   document.getElementById("formCasaPropria").addEventListener("submit", async (e) => {
     e.preventDefault();
     try { await api("/api/leads", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
@@ -293,13 +359,17 @@ function paginaEntrar() {
   document.getElementById("formCadastro").addEventListener("submit", async (e) => {
     e.preventDefault();
     try { const d = await api("/api/cadastro", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
-      await recarregar(); location.hash = d.usuario.tipo === "cliente" ? "#/imoveis" : "#/anuncie"; rotear();
+      await recarregar();
+      const retorno = sessionStorage.getItem("gr_retorno_visita"); sessionStorage.removeItem("gr_retorno_visita");
+      location.hash = retorno && d.usuario.tipo === "cliente" ? `#/imovel/${encodeURIComponent(retorno)}?aba=visita` : d.usuario.tipo === "cliente" ? "#/imoveis" : "#/anuncie"; rotear();
     } catch (err) { document.getElementById("cadErro").textContent = err.message; }
   });
   document.getElementById("formLoginUsuario").addEventListener("submit", async (e) => {
     e.preventDefault();
     try { await api("/api/login", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
-      await recarregar(); location.hash = "#/imoveis"; rotear();
+      await recarregar();
+      const retorno = sessionStorage.getItem("gr_retorno_visita"); sessionStorage.removeItem("gr_retorno_visita");
+      location.hash = retorno ? `#/imovel/${encodeURIComponent(retorno)}?aba=visita` : "#/imoveis"; rotear();
     } catch (err) { document.getElementById("loginErro").textContent = err.message; }
   });
 }
@@ -345,7 +415,8 @@ async function paginaAnuncie() {
         </div>
         <div class="campo"><label>Fotos — URLs, uma por linha</label><textarea name="fotos" rows="3" placeholder="https://..."></textarea>
           <input type="file" id="arquivoAnuncio" accept="image/png,image/jpeg,image/webp" style="margin-top:8px"></div>
-        <div class="campo"><label>Vídeo do YouTube (link)</label><input name="videoYoutube" placeholder="https://www.youtube.com/watch?v=..."></div>
+        <div class="campo"><label>Vídeo curto do YouTube (link)</label><input name="videoYoutube" placeholder="https://www.youtube.com/watch?v=..."></div>
+        <div class="campo"><label>Visita virtual — vídeo longo/profissional (link, só cadastrados veem)</label><input name="videoVisitaVirtual" placeholder="https://www.youtube.com/watch?v=..."></div>
         <div class="campo"><label>Descrição</label><textarea name="descricao" rows="4"></textarea></div>
         <button class="btn" type="submit" style="width:100%">Enviar anúncio</button>
         <p id="anuncioOk" style="display:none;color:var(--verde);font-weight:700;margin-top:14px"></p>
@@ -428,11 +499,17 @@ function rotear() {
   if (location.hash === "#painel-gri") { location.href = "/admin"; return; }
   const [caminho, query] = (location.hash.slice(1) || "/").split("?");
   const params = new URLSearchParams(query || "");
+  const [caminhoAnterior] = (hashAtual.slice(1) || "/").split("?");
+  // Saindo da vitrine/home para um imóvel: guarda onde a pessoa estava.
+  if (caminho.startsWith("/imovel/") && (caminhoAnterior === "/" || caminhoAnterior === "" || caminhoAnterior === "/imoveis"))
+    retornoVitrine = { hash: hashAtual, y: window.scrollY };
+  hashAtual = location.hash || "#/";
+  const restaurar = scrollParaRestaurar; scrollParaRestaurar = null;
   window.scrollTo(0, 0);
   document.title = "Grupo Reis Imobiliário — Imóveis em Belo Horizonte e região";
   if (caminho === "/" || caminho === "") paginaHome();
   else if (caminho === "/imoveis") paginaImoveis(params);
-  else if (caminho.startsWith("/imovel/")) paginaDetalhe(decodeURIComponent(caminho.slice(8)));
+  else if (caminho.startsWith("/imovel/")) paginaDetalhe(decodeURIComponent(caminho.slice(8)), params);
   else if (caminho === "/servicos") paginaServicos();
   else if (caminho === "/anuncie") paginaAnuncie();
   else if (caminho === "/entrar") paginaEntrar();
@@ -441,6 +518,7 @@ function rotear() {
   else if (caminho === "/contato") paginaContato(params);
   else if (caminho === "/sair") api("/api/logout", { method: "POST" }).then(recarregar).then(() => { location.hash = "#/"; rotear(); });
   else paginaHome();
+  if (restaurar !== null) requestAnimationFrame(() => window.scrollTo(0, restaurar));
 }
 window.addEventListener("hashchange", rotear);
 recarregar().then(rotear).catch(() => { app.innerHTML = `<section class="secao"><div class="vazio">Portal temporariamente indisponível. Chame no WhatsApp 0800 590 0466.</div></section>`; });

@@ -10,7 +10,13 @@ site público + painel administrativo, em Node.js **sem dependências externas**
 - **Carrossel animado no cabeçalho** (slides, ordem, visibilidade e velocidade
   administráveis no painel), com setas, pontos, pausar/continuar e deslizar no celular
 - **Busca simples**: cidade/bairro/palavra-chave, tipo e comprar/alugar, com ordenação
-- Vitrine e detalhe do imóvel com galeria de fotos e **vídeo do YouTube**
+- Vitrine e detalhe do imóvel com galeria de fotos e **vídeo do YouTube**; o imóvel
+  abre como **página normal, sempre pelo topo**, com botão "Voltar aos imóveis"
+  retornando à vitrine na posição anterior
+- **Visita virtual** na página do imóvel (abas Detalhes/Visita virtual): vídeo
+  longo/profissional, campo próprio no painel e no anúncio público, separado do
+  vídeo curto, **liberado só após cadastro gratuito** — sem cadastro aparece o
+  cadeado e o link nem sai do servidor; o cadastro volta direto para a visita
 - **Parede de cadastro** (aplicada no servidor): visitante vê 2 fotos e o início da
   descrição; após cadastro gratuito, vê todas as fotos, descrição completa,
   características, endereço e vídeo. Configurável por imóvel (liga/desliga, fotos livres)
@@ -22,7 +28,10 @@ site público + painel administrativo, em Node.js **sem dependências externas**
 - Serviços (administração de aluguéis sem fiador — caução ou seguro-fiança —, venda,
   aluguel, portal para anunciantes, gestão para imobiliárias). **Sem casas EPS no portal.**
 - **Projeto Casa Própria somente no rodapé**: página com texto e vídeo editáveis no
-  painel, formulário que vira lead e botão de WhatsApp — sem prometer entrada nem data
+  painel, formulário que vira lead e botão de WhatsApp — sem prometer entrada nem data;
+  inclui a seção **Visita virtual da casa modelo em 3D** (estrutura/interior, link e
+  texto editáveis no painel, aviso sem promessa de entrada/contemplação/prazo e
+  estado "em preparação" + WhatsApp enquanto o vídeo 3D não é cadastrado)
 - Formulário de contato/lead, botão flutuante de WhatsApp (0800 590 0466),
   aviso de cookies e página de privacidade (LGPD), `robots.txt` e `sitemap.xml`
 
