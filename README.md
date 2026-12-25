@@ -123,6 +123,7 @@ sudo apt install -y nodejs git
 git clone https://github.com/uaubit/vitrine-imobiliaria.git /var/www/portal-grupo-reis
 cd /var/www/portal-grupo-reis
 cp .env.example .env   # ajuste PORT, NODE_ENV=production, SITE_URL e INSTALL_TOKEN forte
+# Com Caddy/Nginx na frente (passo 5), inclua também TRUST_PROXY=1 no .env
 
 # 3) Manter no ar com PM2
 sudo npm install -g pm2

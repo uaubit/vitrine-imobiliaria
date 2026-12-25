@@ -19,7 +19,7 @@ const IMOVEIS = [
     quartos: 3, banheiros: 2, vagas: 1, area: 98,
     fotos: [F("photo-1502672260266-1c1ef2d93688"), F("photo-1522708323590-d24dbb6b0267"), F("photo-1560448204-e02f11c3d0e2"), F("photo-1484154218962-a197022b5858"), F("photo-1493809842364-78817add7ffb")],
     videoYoutube: "https://www.youtube.com/watch?v=RbfpaoJhLBo",
-    descricao: "Imóvel de exemplo para demonstração do portal. Apartamento reformado, sala para dois ambientes, varanda e portaria 24h. Garantia por caução ou seguro-fiança. Cadastre-se gratuitamente para ver todas as fotos, características, endereço e o vídeo. Substitua este anúncio por um imóvel real no painel administrativo.",
+    descricao: "Imóvel de exemplo para demonstração do portal. Apartamento reformado, sala para dois ambientes, varanda e portaria 24h. Sem fiador; garantia definida em contrato. Cadastre-se gratuitamente para ver todas as fotos, características, endereço e o vídeo. Substitua este anúncio por um imóvel real no painel administrativo.",
     destaque: true, exemplo: true, paredeCadastro: true, fotosLivres: 2, status: "ativo",
   },
 ];

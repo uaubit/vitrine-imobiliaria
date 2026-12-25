@@ -27,7 +27,7 @@ const TEMPLATES_PADRAO = [
   { id: "cadastro", nome: "Cadastro realizado", ativo: true, assunto: "Bem-vindo(a) ao Portal Grupo Reis, {{nome}}", corpo: "Olá, {{nome}}! Seu cadastro no Portal Grupo Reis Imobiliário foi realizado com sucesso. Agora você vê fotos, descrição completa e vídeo dos imóveis. Grupo Reis Imobiliário — WhatsApp 0800 590 0466." },
   { id: "senha", nome: "Senha alterada", ativo: true, assunto: "Sua senha foi alterada — Portal Grupo Reis", corpo: "Olá, {{nome}}. A senha da sua conta no Portal Grupo Reis foi alterada. Se não foi você, fale conosco no WhatsApp 0800 590 0466." },
   { id: "novo-imovel", nome: "Novo imóvel", ativo: true, assunto: "Novo imóvel no portal: {{imovel_titulo}}", corpo: "Olá, {{nome}}! Novo imóvel publicado: {{imovel_titulo}} ({{imovel_bairro}}, {{imovel_cidade}}) por {{imovel_preco}}. Veja no portal ou chame no WhatsApp 0800 590 0466." },
-  { id: "novo-aluguel", nome: "Novo imóvel para alugar", ativo: true, assunto: "Para alugar: {{imovel_titulo}}", corpo: "Olá, {{nome}}! Novo imóvel para alugar: {{imovel_titulo}} ({{imovel_bairro}}, {{imovel_cidade}}) por {{imovel_preco}}/mês. Garantia por caução ou seguro-fiança." },
+  { id: "novo-aluguel", nome: "Novo imóvel para alugar", ativo: true, assunto: "Para alugar: {{imovel_titulo}}", corpo: "Olá, {{nome}}! Novo imóvel para alugar: {{imovel_titulo}} ({{imovel_bairro}}, {{imovel_cidade}}) por {{imovel_preco}}/mês. Sem fiador; condições de garantia apresentadas no atendimento." },
   { id: "imovel-venda", nome: "Imóvel à venda", ativo: true, assunto: "À venda: {{imovel_titulo}}", corpo: "Olá, {{nome}}! Imóvel à venda: {{imovel_titulo}} ({{imovel_bairro}}, {{imovel_cidade}}) por {{imovel_preco}}." },
   { id: "destaque", nome: "Novo destaque", ativo: true, assunto: "Destaque do portal: {{imovel_titulo}}", corpo: "Olá, {{nome}}! Novo destaque: {{imovel_titulo}} ({{imovel_bairro}}, {{imovel_cidade}}) por {{imovel_preco}}." },
 ];
@@ -55,14 +55,21 @@ function seedImoveis() {
 }
 function loadDB() {
   let db = null;
-  if (fs.existsSync(DB_FILE)) { try { db = JSON.parse(fs.readFileSync(DB_FILE, "utf8")); } catch { db = null; } }
+  if (fs.existsSync(DB_FILE)) {
+    try { db = JSON.parse(fs.readFileSync(DB_FILE, "utf8")); }
+    catch {
+      // Não apaga o arquivo corrompido: guarda cópia para recuperação manual.
+      try { fs.renameSync(DB_FILE, DB_FILE + ".corrompido-" + Date.now()); } catch { /* segue */ }
+      db = null;
+    }
+  }
   if (!db) db = { imoveis: seedImoveis(), leads: [], admin: null };
   db.config = { ...CONFIG_PADRAO, ...(db.config || {}) };
   db.leads ||= []; db.usuarios ||= []; db.pagamentos ||= []; db.administradores ||= [];
   db.carrossel ||= [
     { id: "c1", foto: "https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?auto=format&fit=crop&w=1800&q=80", titulo: "Seu próximo imóvel em Belo Horizonte e região", texto: "Casas, apartamentos, lotes e lojas para comprar ou alugar.", link: "#/imoveis", ordem: 1, visivel: true },
     { id: "c2", foto: "https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1800&q=80", titulo: "Anuncie seu imóvel no portal", texto: "Corretores e imobiliárias publicam por R$ 9,90 por anúncio.", link: "#/anuncie", ordem: 2, visivel: true },
-    { id: "c3", foto: "https://images.unsplash.com/photo-1568605114967-8130f3a36994?auto=format&fit=crop&w=1800&q=80", titulo: "Administração de aluguéis sem fiador", texto: "Garantia por caução ou seguro-fiança, com gestão completa.", link: "#/servicos", ordem: 3, visivel: true },
+    { id: "c3", foto: "https://images.unsplash.com/photo-1568605114967-8130f3a36994?auto=format&fit=crop&w=1800&q=80", titulo: "Administração de aluguéis sem fiador", texto: "Sem fiador, com gestão completa e garantia definida em contrato.", link: "#/servicos", ordem: 3, visivel: true },
   ];
   db.emailTemplates ||= TEMPLATES_PADRAO;
   db.emailOutbox ||= [];
@@ -87,11 +94,22 @@ let db = loadDB();
 
 const hashSenha = (senha, salt) => crypto.scryptSync(senha, salt, 64).toString("hex");
 const novoHash = (senha) => { const salt = crypto.randomBytes(16).toString("hex"); return { salt, hash: hashSenha(senha, salt) }; };
-const confereSenha = (senha, reg) => !!reg && crypto.timingSafeEqual(Buffer.from(hashSenha(String(senha || ""), reg.salt), "hex"), Buffer.from(reg.hash, "hex"));
+const confereSenha = (senha, reg) => {
+  if (!reg || !reg.salt || !reg.hash) return false;
+  const calculado = Buffer.from(hashSenha(String(senha || ""), reg.salt), "hex");
+  const guardado = Buffer.from(String(reg.hash), "hex");
+  return calculado.length === guardado.length && crypto.timingSafeEqual(calculado, guardado);
+};
 const senhaAdminForte = (s) => String(s || "").length >= 12 && /[A-Za-z]/.test(s) && /\d/.test(s);
-if (process.env.ADMIN_PASSWORD) {
-  db.admin = { usuario: process.env.ADMIN_USER || "admin", ...novoHash(process.env.ADMIN_PASSWORD) };
-  saveDB(db);
+if (process.env.ADMIN_PASSWORD && !db.admin) {
+  // Só cria o primeiro admin; nunca sobrescreve senha já definida a cada boot.
+  // Para redefinir depois, use o INSTALL_TOKEN em /admin ("Esqueci minha senha").
+  if (senhaAdminForte(process.env.ADMIN_PASSWORD)) {
+    db.admin = { usuario: process.env.ADMIN_USER || "admin", ...novoHash(process.env.ADMIN_PASSWORD) };
+    saveDB(db);
+  } else {
+    console.error("ADMIN_PASSWORD fraca (mín. 12 caracteres, letras e números): admin não criado.");
+  }
 }
 
 // ---------- sessões / rate limit ----------
@@ -110,12 +128,26 @@ function sessaoDoReq(req) {
 }
 const limites = new Map();
 function rateLimit(req, chave, max, janelaMs) {
-  const ip = (req.headers["x-forwarded-for"] || req.socket.remoteAddress || "?").toString().split(",")[0].trim();
+  // X-Forwarded-For só é confiável atrás de proxy próprio (TRUST_PROXY=1);
+  // sem isso, qualquer um forjaria o cabeçalho e furaria o limite de login.
+  const ip = (process.env.TRUST_PROXY === "1" && req.headers["x-forwarded-for"]
+    ? req.headers["x-forwarded-for"]
+    : req.socket.remoteAddress || "?").toString().split(",")[0].trim();
   const k = chave + "|" + ip, agora = Date.now();
   const arr = (limites.get(k) || []).filter((t) => agora - t < janelaMs);
   if (arr.length >= max) { limites.set(k, arr); return false; }
   arr.push(agora); limites.set(k, arr); return true;
 }
+
+// Limpeza periódica de sessões vencidas e contadores antigos.
+setInterval(() => {
+  const agora = Date.now();
+  for (const [token, s] of sessoes) if (s.expira < agora) sessoes.delete(token);
+  for (const [k, arr] of limites) {
+    const recentes = arr.filter((t) => agora - t < 3600e3);
+    if (recentes.length) limites.set(k, recentes); else limites.delete(k);
+  }
+}, 10 * 60e3).unref();
 
 // ---------- utilidades ----------
 function cabecalhosSeguranca(res) {
@@ -142,7 +174,15 @@ function lerCorpo(req, limite = 12 * 1024 * 1024) {
     req.on("error", reject);
   });
 }
-const lerJSON = async (req) => { const t = await lerCorpo(req); return t ? JSON.parse(t) : {}; };
+const lerJSON = async (req) => {
+  let t;
+  try { t = await lerCorpo(req); }
+  catch { const e = new Error("Envio muito grande."); e.status = 413; throw e; }
+  if (!t) return {};
+  try { return JSON.parse(t); }
+  catch { const e = new Error("Dados inválidos."); e.status = 400; throw e; }
+};
+const erroValidacao = (msg) => { const e = new Error(msg); e.status = 400; return e; };
 const limparTexto = (v, max = 500) => String(v ?? "").trim().slice(0, max);
 const numero = (v) => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? n : 0; };
 const idNovo = (p) => p + Date.now().toString(36).toUpperCase() + crypto.randomBytes(2).toString("hex").toUpperCase();
@@ -163,9 +203,25 @@ const varsImovel = (i, u = {}) => ({
   imovel_cidade: i.cidade, imovel_preco: "R$ " + Number(i.preco || 0).toLocaleString("pt-BR"),
 });
 
+// Foto só de endereço web ou upload do próprio portal, sem aspas/parênteses:
+// a URL entra em style="background-image:url('...')" na página, então um
+// endereço com ' ou ) quebraria o CSS (injeção de estilo por anunciante).
+const fotoSegura = (f) =>
+  /^(https?:\/\/|\/uploads\/|assets\/)[^\s'"()<>\\]+$/i.test(f);
+// Link de slide: página do portal ou endereço web (nunca javascript: etc.).
+const linkSeguro = (l) => /^(#\/|https?:\/\/|\/(?!\/))[^\s'"<>]*$/i.test(l);
+// Vídeo só do YouTube, normalizado para o link de assistir.
+function normalizarVideo(v) {
+  const texto = limparTexto(v, 300);
+  if (!texto) return "";
+  const m = texto.match(/(?:youtube\.com\/(?:watch\?[^#]*\bv=|shorts\/|live\/|embed\/|v\/)|youtu\.be\/)([\w-]{6,20})/);
+  if (!m) throw erroValidacao("Link de vídeo inválido. Cole o link do YouTube (youtube.com/watch?v=… ou youtu.be/…).");
+  return "https://www.youtube.com/watch?v=" + m[1];
+}
+
 function validarImovel(b, existente) {
   const fotos = (Array.isArray(b.fotos) ? b.fotos : String(b.fotos || b.foto || "").split(/\r?\n/))
-    .map((f) => limparTexto(f, 600)).filter(Boolean).slice(0, 20);
+    .map((f) => limparTexto(f, 600)).filter((f) => f && fotoSegura(f)).slice(0, 20);
   const statusOk = ["ativo", "vendido", "alugado", "inativo", "aguardando_pagamento", "pendente_moderacao", "rejeitado"];
   return {
     id: existente?.id || limparTexto(b.id, 30) || idNovo("GR-"),
@@ -175,8 +231,8 @@ function validarImovel(b, existente) {
     preco: numero(b.preco), cidade: limparTexto(b.cidade, 80), bairro: limparTexto(b.bairro, 80),
     endereco: limparTexto(b.endereco, 200),
     quartos: numero(b.quartos), banheiros: numero(b.banheiros), vagas: numero(b.vagas), area: numero(b.area),
-    fotos, foto: fotos[0] || "", videoYoutube: limparTexto(b.videoYoutube, 300),
-    videoVisitaVirtual: limparTexto(b.videoVisitaVirtual, 300),
+    fotos, foto: fotos[0] || "", videoYoutube: normalizarVideo(b.videoYoutube),
+    videoVisitaVirtual: normalizarVideo(b.videoVisitaVirtual),
     descricao: limparTexto(b.descricao, 4000), destaque: !!b.destaque, exemplo: !!b.exemplo,
     paredeCadastro: b.paredeCadastro !== false && b.paredeCadastro !== "false",
     fotosLivres: Math.max(0, Math.min(20, numero(b.fotosLivres ?? 2))),
@@ -235,6 +291,13 @@ function areaAdminDaRota(rota) {
   if (rota === "/api/admin/senha") return "senha";
   return null;
 }
+// Taxa de publicação em aberto deste imóvel (existe cobrança e nenhuma
+// foi confirmada/isenta): anúncio assim não pode ir para a vitrine.
+const taxaEmAberto = (imovelId) => {
+  const pagamentos = db.pagamentos.filter((p) => p.imovelId === imovelId);
+  return pagamentos.length > 0 &&
+    !pagamentos.some((p) => p.status === "confirmado" || p.status === "isento");
+};
 const tokenInstalacaoOk = (informado) => {
   const esperado = process.env.INSTALL_TOKEN || "";
   const dado = String(informado || "");
@@ -287,6 +350,8 @@ const server = http.createServer(async (req, res) => {
       const b = await lerJSON(req);
       const lead = { id: idNovo("LD-"), nome: limparTexto(b.nome, 120), telefone: limparTexto(b.telefone, 30), email: limparTexto(b.email, 120), interesse: limparTexto(b.interesse, 80), imovel: limparTexto(b.imovel, 140), mensagem: limparTexto(b.mensagem, 1500), status: "novo", criadoEm: new Date().toISOString() };
       if (!lead.nome || !lead.telefone) return json(res, 400, { erro: "Informe nome e telefone/WhatsApp." });
+      if (lead.telefone.replace(/\D/g, "").length < 8) return json(res, 400, { erro: "Informe um telefone/WhatsApp válido com DDD." });
+      if (lead.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(lead.email)) return json(res, 400, { erro: "Informe um e-mail válido ou deixe o campo vazio." });
       db.leads.unshift(lead); saveDB(db);
       return json(res, 201, { ok: true });
     }
@@ -330,11 +395,14 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, db.imoveis.filter((i) => i.anuncianteId === usuarioLogado.id));
       if (rota === "/api/anunciante/imoveis" && metodo === "POST") {
         if (!rateLimit(req, "anuncio", 20, 3600e3)) return json(res, 429, { erro: "Muitos anúncios em pouco tempo." });
-        const imovel = validarImovel({ ...(await lerJSON(req)), anuncianteId: usuarioLogado.id, status: usuarioLogado.isento ? "pendente_moderacao" : "aguardando_pagamento" });
+        const corpo = await lerJSON(req);
+        const precisaPagar = !usuarioLogado.isento && numero(db.config.taxaPublicacao) > 0;
+        // Anunciante não escolhe código, destaque nem selo de exemplo.
+        const imovel = validarImovel({ ...corpo, id: "", destaque: false, exemplo: false, anuncianteId: usuarioLogado.id, status: precisaPagar ? "aguardando_pagamento" : "pendente_moderacao" });
         if (!imovel.titulo) return json(res, 400, { erro: "Informe o título do imóvel." });
         db.imoveis.unshift(imovel);
         let pagamento = null;
-        if (!usuarioLogado.isento) {
+        if (precisaPagar) {
           pagamento = { id: idNovo("PG-"), imovelId: imovel.id, usuarioId: usuarioLogado.id, valor: db.config.taxaPublicacao, status: "aguardando", criadoEm: new Date().toISOString() };
           db.pagamentos.unshift(pagamento);
         }
@@ -346,7 +414,9 @@ const server = http.createServer(async (req, res) => {
 
     // ===== upload (admin ou anunciante) =====
     if (rota === "/api/upload" && metodo === "POST") {
-      if ((!ehAdmin || !podeAdmin(sessao, "imoveis")) && !usuarioLogado) return json(res, 401, { erro: "Faça login para enviar fotos." });
+      const podeEnviarFoto = (ehAdmin && podeAdmin(sessao, "imoveis")) ||
+        (usuarioLogado && ["corretor", "imobiliaria"].includes(usuarioLogado.tipo));
+      if (!podeEnviarFoto) return json(res, 401, { erro: "Faça login como corretor/imobiliária ou no painel para enviar fotos." });
       if (!rateLimit(req, "upload", 60, 3600e3)) return json(res, 429, { erro: "Muitos uploads. Aguarde." });
       const b = await lerJSON(req);
       const m = String(b.dadosBase64 || "").match(/^data:image\/[a-z+]+;base64,(.+)$/);
@@ -431,13 +501,20 @@ const server = http.createServer(async (req, res) => {
         const imovel = validarImovel(await lerJSON(req));
         if (!imovel.titulo) return json(res, 400, { erro: "Informe o título do imóvel." });
         if (db.imoveis.some((i) => i.id === imovel.id)) return json(res, 409, { erro: "Já existe imóvel com esse código." });
+        if (["ativo", "vendido", "alugado"].includes(imovel.status) && taxaEmAberto(imovel.id))
+          return json(res, 409, { erro: "Este anúncio tem taxa de publicação em aberto. Confirme ou isente o pagamento e aprove na moderação." });
         db.imoveis.unshift(imovel); saveDB(db); return json(res, 201, imovel);
       }
       const mImovel = rota.match(/^\/api\/admin\/imoveis\/(.+)$/);
       if (mImovel && metodo === "PUT") {
         const idx = db.imoveis.findIndex((i) => i.id === decodeURIComponent(mImovel[1]));
         if (idx < 0) return json(res, 404, { erro: "Imóvel não encontrado." });
-        db.imoveis[idx] = validarImovel(await lerJSON(req), db.imoveis[idx]);
+        const atualizado = validarImovel(await lerJSON(req), db.imoveis[idx]);
+        if (["ativo", "vendido", "alugado"].includes(atualizado.status) &&
+            !["ativo", "vendido", "alugado"].includes(db.imoveis[idx].status) &&
+            taxaEmAberto(atualizado.id))
+          return json(res, 409, { erro: "Este anúncio tem taxa de publicação em aberto. Confirme ou isente o pagamento e aprove na moderação." });
+        db.imoveis[idx] = atualizado;
         saveDB(db); return json(res, 200, db.imoveis[idx]);
       }
       if (mImovel && metodo === "DELETE") {
@@ -446,11 +523,18 @@ const server = http.createServer(async (req, res) => {
         if (db.imoveis.length === antes) return json(res, 404, { erro: "Imóvel não encontrado." });
         saveDB(db); return json(res, 200, { ok: true });
       }
-      // moderação
+      // moderação (lista própria: moderador não acessa a área de imóveis)
+      if (rota === "/api/admin/moderacao" && metodo === "GET")
+        return json(res, 200, db.imoveis.filter((i) => i.status === "pendente_moderacao"));
       const mMod = rota.match(/^\/api\/admin\/moderacao\/(.+)\/(aprovar|rejeitar)$/);
       if (mMod && metodo === "POST") {
         const i = db.imoveis.find((x) => x.id === decodeURIComponent(mMod[1]));
         if (!i) return json(res, 404, { erro: "Imóvel não encontrado." });
+        // Só decide quem está na moderação: aguardando pagamento não aprova.
+        if (i.status !== "pendente_moderacao")
+          return json(res, 409, { erro: i.status === "aguardando_pagamento"
+            ? "Este anúncio ainda aguarda a confirmação do pagamento da taxa."
+            : "Este anúncio não está aguardando moderação." });
         i.status = mMod[2] === "aprovar" ? "ativo" : "rejeitado";
         if (i.status === "ativo") {
           const dono = db.usuarios.find((u) => u.id === i.anuncianteId);
@@ -466,6 +550,8 @@ const server = http.createServer(async (req, res) => {
       if (mPag && metodo === "POST") {
         const p = db.pagamentos.find((x) => x.id === decodeURIComponent(mPag[1]));
         if (!p) return json(res, 404, { erro: "Pagamento não encontrado." });
+        if (p.status !== "aguardando")
+          return json(res, 409, { erro: "Este pagamento já foi resolvido (" + p.status + "). Para tirar o anúncio do ar, mude o status do imóvel." });
         const i = db.imoveis.find((x) => x.id === p.imovelId);
         if (mPag[2] === "confirmar") { p.status = "confirmado"; if (i?.status === "aguardando_pagamento") i.status = "pendente_moderacao"; }
         if (mPag[2] === "isentar") { p.status = "isento"; if (i?.status === "aguardando_pagamento") i.status = "pendente_moderacao"; }
@@ -533,6 +619,8 @@ const server = http.createServer(async (req, res) => {
       if (rota === "/api/admin/carrossel" && metodo === "POST") {
         const b = await lerJSON(req);
         const item = { id: idNovo("C-"), foto: limparTexto(b.foto, 600), titulo: limparTexto(b.titulo, 140), texto: limparTexto(b.texto, 300), link: limparTexto(b.link, 300) || "#/imoveis", ordem: numero(b.ordem), visivel: b.visivel !== false };
+        if (item.foto && !fotoSegura(item.foto)) return json(res, 400, { erro: "Foto do slide inválida: use um endereço https:// de imagem." });
+        if (!linkSeguro(item.link)) return json(res, 400, { erro: "Link do slide inválido: use #/pagina ou https://…" });
         db.carrossel.push(item); saveDB(db); return json(res, 201, item);
       }
       const mCar = rota.match(/^\/api\/admin\/carrossel\/(.+)$/);
@@ -541,6 +629,8 @@ const server = http.createServer(async (req, res) => {
         if (!item) return json(res, 404, { erro: "Slide não encontrado." });
         const b = await lerJSON(req);
         for (const campo of ["foto", "titulo", "texto", "link"]) if (b[campo] !== undefined) item[campo] = limparTexto(b[campo], 600);
+        if (item.foto && !fotoSegura(item.foto)) return json(res, 400, { erro: "Foto do slide inválida: use um endereço https:// de imagem." });
+        if (item.link && !linkSeguro(item.link)) return json(res, 400, { erro: "Link do slide inválido: use #/pagina ou https://…" });
         if (b.ordem !== undefined) item.ordem = numero(b.ordem);
         if (b.visivel !== undefined) item.visivel = !!b.visivel;
         saveDB(db); return json(res, 200, item);
@@ -581,12 +671,17 @@ const server = http.createServer(async (req, res) => {
       if (rota === "/api/admin/config" && metodo === "GET") return json(res, 200, db.config);
       if (rota === "/api/admin/config" && metodo === "PUT") {
         const b = await lerJSON(req);
+        // Valida os vídeos antes de mexer na configuração em memória.
+        if (b.casaPropriaVideo !== undefined) normalizarVideo(b.casaPropriaVideo);
+        if (b.casaPropriaVisitaVirtualVideo !== undefined) normalizarVideo(b.casaPropriaVisitaVirtualVideo);
         for (const campo of Object.keys(CONFIG_PADRAO)) {
           if (b[campo] === undefined) continue;
           if (campo === "taxaPublicacao" || campo === "carrosselVelocidade") db.config[campo] = numero(b[campo]);
           else if (campo === "carrosselAtivo") db.config[campo] = !!b[campo];
           else db.config[campo] = limparTexto(b[campo], campo === "casaPropriaTexto" ? 4000 : campo === "casaPropriaVisitaVirtualTexto" ? 2000 : 600);
         }
+        db.config.casaPropriaVideo = normalizarVideo(db.config.casaPropriaVideo);
+        db.config.casaPropriaVisitaVirtualVideo = normalizarVideo(db.config.casaPropriaVisitaVirtualVideo);
         db.config.whatsapp = db.config.whatsapp.replace(/\D/g, "");
         saveDB(db); return json(res, 200, db.config);
       }
@@ -629,6 +724,7 @@ const server = http.createServer(async (req, res) => {
     if (!caminho.startsWith(ROOT + path.sep)) { cabecalhosSeguranca(res); res.writeHead(403); return res.end("Acesso negado"); }
     return servirArquivo(req, res, caminho);
   } catch (e) {
+    if (e && e.status) return json(res, e.status, { erro: e.message });
     console.error(e);
     return json(res, 500, { erro: "Erro interno. Tente novamente." });
   }

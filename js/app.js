@@ -9,12 +9,12 @@ let hashAtual = location.hash || "#/";
 let retornoVitrine = null; // {hash, y} da vitrine/home antes de abrir o imóvel
 let scrollParaRestaurar = null;
 const favoritos = new Set(JSON.parse(localStorage.getItem("gr_favoritos") || "[]"));
-const fmtPreco = (i) => Number(i.preco || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 }) + (i.finalidade === "aluguel" ? " <small>/mês</small>" : "");
+const fmtPreco = (i) => Number(i.preco) > 0 ? Number(i.preco).toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 }) + (i.finalidade === "aluguel" ? " <small>/mês</small>" : "") : "Sob consulta";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const whatsLink = (t) => `https://wa.me/${CONFIG.whatsapp || "558005900466"}?text=${encodeURIComponent(t)}`;
 const ROTULO_TIPO = { casa: "Casa", apartamento: "Apartamento", lote: "Lote", loja: "Loja", cobertura: "Cobertura" };
 const fotoDe = (i) => (i.fotos && i.fotos[0]) || i.foto || "";
-const youtubeId = (u) => (String(u || "").match(/(?:v=|youtu\.be\/|embed\/)([\w-]{6,})/) || [])[1] || "";
+const youtubeId = (u) => (String(u || "").match(/(?:youtube\.com\/(?:watch\?[^#]*\bv=|shorts\/|live\/|embed\/|v\/)|youtu\.be\/)([\w-]{6,20})/) || [])[1] || "";
 
 document.getElementById("menuBtn").addEventListener("click", () => document.getElementById("menu").classList.toggle("aberto"));
 // Acesso oculto ao painel (sem botão para o público): 5 toques na logo
@@ -46,7 +46,7 @@ async function recarregar() {
 
 function cardImovel(i) {
   const selo = i.exemplo ? "Imóvel de exemplo" : i.status === "vendido" ? "Vendido" : i.status === "alugado" ? "Alugado" : i.finalidade === "venda" ? "À venda" : "Para alugar";
-  const detalhes = [i.quartos ? `🛏️ ${i.quartos} quartos` : "", i.banheiros ? `🚿 ${i.banheiros} banh.` : "", i.vagas ? `🚗 ${i.vagas} vagas` : "", i.area ? `📐 ${i.area} m²` : ""].filter(Boolean).join("");
+  const detalhes = [i.quartos ? `🛏️ ${esc(i.quartos)} quartos` : "", i.banheiros ? `🚿 ${esc(i.banheiros)} banh.` : "", i.vagas ? `🚗 ${esc(i.vagas)} vagas` : "", i.area ? `📐 ${esc(i.area)} m²` : ""].filter(Boolean).join("");
   return `<article class="card">
     <div class="card-foto"><a href="#/imovel/${encodeURIComponent(i.id)}"><img src="${esc(fotoDe(i))}" alt="${esc(i.titulo)}" loading="lazy"></a>
       <span class="selo ${i.finalidade === "aluguel" && !i.exemplo ? "aluguel" : ""}">${selo}</span>
@@ -148,7 +148,7 @@ function paginaHome() {
   <section class="secao"><h2>Nossos <em>serviços</em></h2>
     <p class="sub">Cuidamos do seu imóvel do anúncio à entrega das chaves.</p>
     <div class="servicos">
-      <div class="servico"><div class="icone">🔑</div><h3>Administração de aluguéis</h3><p>Anúncio, seleção de inquilinos, contrato, cobrança e repasse organizados. Garantia por caução ou seguro-fiança — sem fiador.</p><a href="#/servicos">Saiba mais →</a></div>
+      <div class="servico"><div class="icone">🔑</div><h3>Administração de aluguéis</h3><p>Anúncio, seleção de inquilinos, contrato, cobrança e repasse organizados. Sem fiador, com as condições de garantia apresentadas no atendimento e definidas em contrato.</p><a href="#/servicos">Saiba mais →</a></div>
       <div class="servico"><div class="icone">🏡</div><h3>Venda de imóveis e lotes</h3><p>Avaliação, divulgação e negociação de casas, apartamentos, lojas e lotes em Belo Horizonte e região.</p><a href="#/imoveis?finalidade=venda">Ver imóveis à venda →</a></div>
       <div class="servico"><div class="icone">📣</div><h3>Anuncie no portal</h3><p>Corretores e imobiliárias publicam seus imóveis por apenas R$ ${Number(CONFIG.taxaPublicacao || 9.9).toFixed(2).replace(".", ",")} por anúncio, via Pix.</p><a href="#/anuncie">Anunciar agora →</a></div>
     </div></section>`;
@@ -225,14 +225,14 @@ async function paginaDetalhe(id, params) {
         <p>Todas as fotos, descrição completa, características, endereço, o vídeo e a visita virtual deste imóvel são liberados após o cadastro gratuito.</p>
         <a class="btn" href="#/entrar" data-retorno-visita="${esc(i.id)}">Cadastrar grátis</a></div>` : `
       <div class="caracteristicas">
-        ${i.quartos ? `<div class="caracteristica"><strong>${i.quartos}</strong><span>Quartos</span></div>` : ""}
-        ${i.banheiros ? `<div class="caracteristica"><strong>${i.banheiros}</strong><span>Banheiros</span></div>` : ""}
-        ${i.vagas ? `<div class="caracteristica"><strong>${i.vagas}</strong><span>Vagas</span></div>` : ""}
-        ${i.area ? `<div class="caracteristica"><strong>${i.area} m²</strong><span>Área</span></div>` : ""}
+        ${i.quartos ? `<div class="caracteristica"><strong>${esc(i.quartos)}</strong><span>Quartos</span></div>` : ""}
+        ${i.banheiros ? `<div class="caracteristica"><strong>${esc(i.banheiros)}</strong><span>Banheiros</span></div>` : ""}
+        ${i.vagas ? `<div class="caracteristica"><strong>${esc(i.vagas)}</strong><span>Vagas</span></div>` : ""}
+        ${i.area ? `<div class="caracteristica"><strong>${esc(i.area)} m²</strong><span>Área</span></div>` : ""}
       </div>`}
       <p>${esc(i.descricao)}</p>
       ${vid ? `<div class="video-embed"><iframe src="https://www.youtube-nocookie.com/embed/${vid}" title="Vídeo do imóvel" allowfullscreen loading="lazy"></iframe></div>` : ""}
-      ${i.finalidade === "aluguel" ? "<p>Garantia locatícia por <strong>caução</strong> ou <strong>seguro-fiança</strong>. Trabalhamos sem fiador, com análise rápida.</p>" : ""}
+      ${i.finalidade === "aluguel" ? "<p>Trabalhamos <strong>sem fiador</strong>, com análise rápida; as condições de garantia são apresentadas no atendimento e definidas em contrato.</p>" : ""}
       </div>
       <div id="painelVisita" ${abaInicial === "detalhes" ? "hidden" : ""}>${visitaHTML}</div>
     </div>
@@ -278,7 +278,7 @@ function paginaServicos() {
   app.innerHTML = `<section class="secao"><h2>Nossos <em>serviços</em></h2>
     <p class="sub">O Grupo Reis Imobiliário nasceu em 2026 em Belo Horizonte para cuidar do seu patrimônio com proximidade, transparência e tecnologia.</p>
     <div class="servicos">
-      <div class="servico"><div class="icone">🔑</div><h3>Administração de aluguéis</h3><p>Anunciamos seu imóvel, selecionamos inquilinos, cuidamos do contrato, da cobrança e do repasse. Garantia por caução ou seguro-fiança, sem fiador.</p><a class="btn btn-contorno" target="_blank" rel="noopener" href="${whatsLink("Olá! Quero administrar meu imóvel com o Grupo Reis.")}">Quero administrar meu imóvel</a></div>
+      <div class="servico"><div class="icone">🔑</div><h3>Administração de aluguéis</h3><p>Anunciamos seu imóvel, selecionamos inquilinos, cuidamos do contrato, da cobrança e do repasse. Sem fiador; garantia definida em contrato conforme a análise.</p><a class="btn btn-contorno" target="_blank" rel="noopener" href="${whatsLink("Olá! Quero administrar meu imóvel com o Grupo Reis.")}">Quero administrar meu imóvel</a></div>
       <div class="servico"><div class="icone">🏡</div><h3>Venda de imóveis e lotes</h3><p>Avaliação de mercado, fotos, divulgação no portal e nas redes, negociação e acompanhamento até a escritura.</p><a class="btn btn-contorno" target="_blank" rel="noopener" href="${whatsLink("Olá! Quero vender meu imóvel/lote com o Grupo Reis.")}">Quero vender</a></div>
       <div class="servico"><div class="icone">🏢</div><h3>Aluguel residencial e comercial</h3><p>Casas, apartamentos e lojas para morar ou empreender, com análise rápida e contrato claro.</p><a class="btn btn-contorno" href="#/imoveis?finalidade=aluguel">Ver imóveis para alugar</a></div>
       <div class="servico"><div class="icone">📣</div><h3>Portal para corretores e imobiliárias</h3><p>Publique seus imóveis no portal por R$ ${Number(CONFIG.taxaPublicacao || 9.9).toFixed(2).replace(".", ",")} por anúncio, via Pix, com moderação da nossa equipe.</p><a class="btn btn-contorno" href="#/anuncie">Anunciar no portal</a></div>

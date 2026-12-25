@@ -2,7 +2,7 @@
 const app = document.getElementById("adminApp");
 const menu = document.getElementById("menuAdmin");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const fmtPreco = (i) => Number(i.preco || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 }) + (i.finalidade === "aluguel" ? "/mês" : "");
+const fmtPreco = (i) => Number(i.preco) > 0 ? Number(i.preco).toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 }) + (i.finalidade === "aluguel" ? "/mês" : "") : "Sob consulta";
 const fmtReal = (v) => Number(v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const ROTULO_TIPO = { casa: "Casa", apartamento: "Apartamento", lote: "Lote", loja: "Loja", cobertura: "Cobertura" };
 const fotoDe = (i) => (i.fotos && i.fotos[0]) || i.foto || "";
@@ -105,10 +105,18 @@ async function telaResumo() {
       <div class="cartao-resumo"><strong>${r.leadsNovos}</strong><span>Leads novos</span></div>
       <div class="cartao-resumo"><strong>${r.emailsNaFila}</strong><span>E-mails na fila</span></div>
     </div>
-    <p><button class="btn" onclick="telaImoveis()">Gerenciar imóveis</button>
-    <button class="btn btn-contorno" onclick="telaPagamentos()">Pagamentos</button>
-    <button class="btn btn-contorno" onclick="telaModeracao()">Moderação</button>
-    <button class="btn btn-contorno" onclick="telaLeads()">Ver leads</button></p>`;
+    <p><button class="btn" data-resumo-aba="imoveis">Gerenciar imóveis</button>
+    <button class="btn btn-contorno" data-resumo-aba="pagamentos">Pagamentos</button>
+    <button class="btn btn-contorno" data-resumo-aba="moderacao">Moderação</button>
+    <button class="btn btn-contorno" data-resumo-aba="leads">Ver leads</button></p>`;
+  // Botões só das áreas do nível da pessoa (o servidor confere de qualquer forma).
+  api("/api/admin/status").then((st) => {
+    const permitidas = ABAS_POR_NIVEL[st.nivel || "geral"] || ABAS_POR_NIVEL.geral;
+    app.querySelectorAll("[data-resumo-aba]").forEach((b) => {
+      if (!permitidas.includes(b.dataset.resumoAba)) b.style.display = "none";
+      b.addEventListener("click", () => TELAS[b.dataset.resumoAba]());
+    });
+  }).catch(() => {});
 }
 
 async function telaImoveis() {
@@ -216,7 +224,7 @@ async function telaPagamentos() {
 
 async function telaModeracao() {
   mostrarMenu();
-  const lista = (await api("/api/admin/imoveis")).filter((i) => i.status === "pendente_moderacao");
+  const lista = await api("/api/admin/moderacao");
   app.innerHTML = `<h2>Moderação de <em>anúncios</em></h2>
     <p class="sub">${lista.length} anúncio(s) aguardando aprovação (pagamento já confirmado ou isento).</p>
     <div class="tabela-wrap"><table><thead><tr><th>Foto</th><th>Anúncio</th><th>Preço</th><th>Ações</th></tr></thead>
