@@ -4,7 +4,7 @@ const menu = document.getElementById("menuAdmin");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtPreco = (i) => Number(i.preco) > 0 ? Number(i.preco).toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 }) + (i.finalidade === "aluguel" ? "/mês" : "") : "Sob consulta";
 const fmtReal = (v) => Number(v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-const ROTULO_TIPO = { casa: "Casa", apartamento: "Apartamento", lote: "Lote", loja: "Loja", cobertura: "Cobertura" };
+const ROTULO_TIPO = { casa: "Casa", apartamento: "Apartamento", lote: "Lote", loja: "Loja", cobertura: "Cobertura", condominio: "Condomínio", galpao: "Galpão", sitio: "Sítio / chácara", outro: "Outro" };
 const fotoDe = (i) => (i.fotos && i.fotos[0]) || i.foto || "";
 
 async function api(rota, opcoes = {}) {
@@ -212,7 +212,7 @@ async function telaPagamentos() {
       <td><strong>${esc(p.imovelTitulo)}</strong><br><small>${esc(p.imovelId)}</small></td>
       <td>${esc(p.usuarioNome)}</td><td>${fmtReal(p.valor)}</td>
       <td><span class="pilula ${esc(p.status)}">${esc(p.status)}</span></td>
-      <td>${p.status === "aguardando" ? `<div class="acoes-linha">
+      <td>${["aguardando", "comprovante_enviado"].includes(p.status) ? `<div class="acoes-linha">
         <button class="btn btn-mini" data-pag="${esc(p.id)}" data-acao="confirmar">Confirmar Pix</button>
         <button class="btn btn-contorno btn-mini" data-pag="${esc(p.id)}" data-acao="isentar">Isentar</button>
         <button class="btn btn-perigo btn-mini" data-pag="${esc(p.id)}" data-acao="recusar">Recusar</button></div>` : "—"}</td></tr>`).join("") || `<tr><td colspan="6">Nenhum pagamento ainda.</td></tr>`}

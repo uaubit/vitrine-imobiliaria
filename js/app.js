@@ -12,8 +12,10 @@ const favoritos = new Set(JSON.parse(localStorage.getItem("gr_favoritos") || "[]
 const fmtPreco = (i) => Number(i.preco) > 0 ? Number(i.preco).toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 }) + (i.finalidade === "aluguel" ? " <small>/mês</small>" : "") : "Sob consulta";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const whatsLink = (t) => `https://wa.me/${CONFIG.whatsapp || "558005900466"}?text=${encodeURIComponent(t)}`;
-const ROTULO_TIPO = { casa: "Casa", apartamento: "Apartamento", lote: "Lote", loja: "Loja", cobertura: "Cobertura" };
+const ROTULO_TIPO = { casa: "Casa", apartamento: "Apartamento", lote: "Lote", loja: "Loja", cobertura: "Cobertura", condominio: "Condomínio", galpao: "Galpão", sitio: "Sítio / chácara", outro: "Outro" };
 const fotoDe = (i) => (i.fotos && i.fotos[0]) || i.foto || "";
+const semAcento = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+const buscaCombina = (texto, q) => semAcento(q).split(/\s+/).filter(Boolean).every((palavra) => semAcento(texto).includes(palavra));
 const youtubeId = (u) => (String(u || "").match(/(?:youtube\.com\/(?:watch\?[^#]*\bv=|shorts\/|live\/|embed\/|v\/)|youtu\.be\/)([\w-]{6,20})/) || [])[1] || "";
 
 document.getElementById("menuBtn").addEventListener("click", () => document.getElementById("menu").classList.toggle("aberto"));
@@ -156,9 +158,9 @@ function paginaHome() {
 }
 
 function paginaImoveis(params) {
-  const f = { finalidade: params.get("finalidade") || "", q: (params.get("q") || "").toLowerCase(), tipo: params.get("tipo") || "", ordem: params.get("ordem") || "recentes" };
+  const f = { finalidade: params.get("finalidade") || "", q: params.get("q") || "", tipo: params.get("tipo") || "", ordem: params.get("ordem") || "recentes" };
   let lista = IMOVEIS_ATUAIS.filter((i) => (!f.finalidade || i.finalidade === f.finalidade) && (!f.tipo || i.tipo === f.tipo) &&
-    (!f.q || `${i.titulo} ${i.bairro} ${i.cidade} ${i.tipo}`.toLowerCase().includes(f.q)));
+    (!f.q || buscaCombina(`${i.titulo} ${i.bairro} ${i.cidade} ${i.tipo} ${ROTULO_TIPO[i.tipo] || ""} ${i.id}`, f.q)));
   if (f.ordem === "menor") lista.sort((a, b) => a.preco - b.preco);
   if (f.ordem === "maior") lista.sort((a, b) => b.preco - a.preco);
   const sel = (v, a) => v === a ? "selected" : "";
@@ -340,10 +342,11 @@ function paginaEntrar() {
         <div class="campo"><label>Você é</label><select name="tipo" id="tipoCadastro">
           <option value="cliente">Cliente (quero ver imóveis)</option>
           <option value="corretor">Corretor(a)</option>
-          <option value="imobiliaria">Imobiliária</option></select></div>
+          <option value="imobiliaria">Imobiliária</option>
+          <option value="anunciante">Proprietário / anunciante</option></select></div>
         <div id="camposAnunciante" style="display:none">
-          <div class="campo"><label>CRECI</label><input name="creci"></div>
-          <div class="campo"><label>Empresa</label><input name="empresa"></div>
+          <div class="campo"><label>CRECI (obrigatório p/ corretor/imobiliária)</label><input name="creci" placeholder="Ex.: MG 123456"></div>
+          <div class="campo"><label>Empresa (imobiliária)</label><input name="empresa"></div>
         </div>
         <div class="campo"><label>Senha (mín. 8 caracteres) *</label><input name="senha" type="password" required autocomplete="new-password"></div>
         <button class="btn" type="submit" style="width:100%">Cadastrar grátis</button>
@@ -355,13 +358,13 @@ function paginaEntrar() {
         <p class="erro" id="loginErro"></p></form>
     </div></section>`;
   const tipo = document.getElementById("tipoCadastro");
-  tipo.addEventListener("change", () => document.getElementById("camposAnunciante").style.display = tipo.value === "cliente" ? "none" : "block");
+  tipo.addEventListener("change", () => document.getElementById("camposAnunciante").style.display = ["corretor", "imobiliaria"].includes(tipo.value) ? "block" : "none");
   document.getElementById("formCadastro").addEventListener("submit", async (e) => {
     e.preventDefault();
     try { const d = await api("/api/cadastro", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
       await recarregar();
       const retorno = sessionStorage.getItem("gr_retorno_visita"); sessionStorage.removeItem("gr_retorno_visita");
-      location.hash = retorno && d.usuario.tipo === "cliente" ? `#/imovel/${encodeURIComponent(retorno)}?aba=visita` : d.usuario.tipo === "cliente" ? "#/imoveis" : "#/anuncie"; rotear();
+      location.hash = retorno ? `#/imovel/${encodeURIComponent(retorno)}?aba=visita` : d.usuario.tipo === "cliente" ? "#/imoveis" : "#/anuncie"; rotear();
     } catch (err) { document.getElementById("cadErro").textContent = err.message; }
   });
   document.getElementById("formLoginUsuario").addEventListener("submit", async (e) => {
@@ -378,18 +381,19 @@ async function paginaAnuncie() {
   const taxa = Number(CONFIG.taxaPublicacao || 9.9).toFixed(2).replace(".", ",");
   if (!EU || EU.tipo === "cliente") {
     app.innerHTML = `<section class="secao"><h2>Anuncie seu <em>imóvel</em></h2>
-      <p class="sub">Corretores e imobiliárias publicam no Portal Grupo Reis por <strong>R$ ${taxa} por anúncio</strong>, via Pix. O anúncio entra na vitrine após a confirmação do pagamento e a moderação da nossa equipe.</p>
+      <p class="sub">Corretores e imobiliárias publicam no Portal Grupo Reis por <strong>R$ ${taxa} por anúncio</strong>, via Pix; proprietário/anunciante publica sem a taxa. O anúncio entra na vitrine após a confirmação do pagamento (quando houver) e a moderação da nossa equipe.</p>
       <div class="servicos">
         <div class="servico"><div class="icone">1️⃣</div><h3>Cadastre-se</h3><p>Crie sua conta gratuita como corretor ou imobiliária, com CRECI e empresa.</p></div>
         <div class="servico"><div class="icone">2️⃣</div><h3>Publique e pague R$ ${taxa}</h3><p>Preencha o imóvel e pague a taxa via Pix. ${CONFIG.pixChave ? "Chave Pix: <strong>" + esc(CONFIG.pixChave) + "</strong>" : "A chave Pix é informada no WhatsApp " + esc(CONFIG.whatsappExibicao || "") + "."}</p></div>
         <div class="servico"><div class="icone">3️⃣</div><h3>Moderação e vitrine</h3><p>Confirmado o pagamento, nossa equipe modera e o anúncio vai para a vitrine.</p></div>
       </div>
-      <p style="margin-top:32px"><a class="btn" href="#/entrar">Cadastrar como corretor/imobiliária</a></p></section>`;
+      <p style="margin-top:32px"><a class="btn" href="#/entrar">Cadastrar para anunciar</a></p></section>`;
     return;
   }
   const meus = await api("/api/anunciante/imoveis").catch(() => []);
+  const meusPagamentos = await api("/api/anunciante/pagamentos").catch(() => []);
   app.innerHTML = `<section class="secao"><h2>Anuncie seu <em>imóvel</em></h2>
-    <p class="sub">Olá, ${esc(EU.nome)}. Taxa de publicação: <strong>R$ ${taxa}</strong> via Pix por anúncio${EU.isento ? " — sua conta é isenta 🎉" : ""}. Após o pagamento confirmado e a moderação, o anúncio vai para a vitrine.</p>
+    <p class="sub">Olá, ${esc(EU.nome)}. ${EU.tipo === "anunciante" ? "Como proprietário/anunciante, você publica sem a taxa de publicação." : `Taxa de publicação: <strong>R$ ${taxa}</strong> via Pix por anúncio${EU.isento ? " — sua conta é isenta 🎉" : ""}.`} Após o pagamento confirmado (quando houver) e a moderação, o anúncio vai para a vitrine.</p>
     <div class="contato-grade">
       <form class="formulario" id="formAnuncio">
         <div class="campo"><label>Título *</label><input name="titulo" required placeholder="Ex.: Casa 3 quartos no Buritis"></div>
@@ -423,11 +427,21 @@ async function paginaAnuncie() {
         <p class="erro" id="anuncioErro"></p>
       </form>
       <aside class="contato-info"><h3 style="margin-bottom:14px">Meus anúncios</h3>
-        ${meus.length ? meus.map((i) => `<p><strong>${esc(i.titulo)}</strong><br><small>${esc(i.id)} · status: ${esc(i.status)}</small></p>`).join("") : "<p>Nenhum anúncio ainda.</p>"}
+        ${meus.length ? meus.map((i) => {
+          const pag = meusPagamentos.find((p) => p.imovelId === i.id);
+          const podeInformar = pag && ["aguardando", "recusado"].includes(pag.status);
+          return `<p><strong>${esc(i.titulo)}</strong><br><small>${esc(i.id)} · status: ${esc(i.status)}${pag ? ` · pagamento: ${esc(pag.status)}` : ""}</small>${podeInformar ? `<br><button class="btn btn-contorno" data-comprovante="${esc(pag.id)}" style="margin-top:6px">Já paguei — informar comprovante</button>` : ""}${pag && pag.status === "comprovante_enviado" ? "<br><small>Comprovante informado — aguardando conferência da equipe.</small>" : ""}</p>`;
+        }).join("") : "<p>Nenhum anúncio ainda.</p>"}
         <p style="margin-top:16px">${esc(CONFIG.pixInstrucoes || "")}</p>
         ${CONFIG.pixChave ? `<p>Chave Pix: <strong>${esc(CONFIG.pixChave)}</strong></p>` : ""}
       </aside>
     </div></section>`;
+  document.querySelectorAll("[data-comprovante]").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      await api(`/api/anunciante/pagamentos/${encodeURIComponent(b.dataset.comprovante)}/comprovante`, { method: "POST", body: JSON.stringify({ nota: "Comprovante enviado pelo WhatsApp" }) });
+      paginaAnuncie();
+    } catch (err) { document.getElementById("anuncioErro").textContent = err.message; }
+  }));
   document.getElementById("arquivoAnuncio").addEventListener("change", (e) => {
     const arq = e.target.files[0]; if (!arq) return;
     const leitor = new FileReader();

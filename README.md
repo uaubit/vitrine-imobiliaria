@@ -25,8 +25,9 @@ site público + painel administrativo, em Node.js **sem dependências externas**
   publicam por **R$ 9,90 por anúncio via Pix** — o anúncio fica "aguardando pagamento",
   depois da confirmação no painel vai para **moderação** e só então para a vitrine
 - Cadastro/login de clientes, corretores e imobiliárias; favoritos
-- Serviços (administração de aluguéis sem fiador — caução ou seguro-fiança —, venda,
-  aluguel, portal para anunciantes, gestão para imobiliárias). **Sem casas EPS no portal.**
+- Serviços (administração de aluguéis sem fiador, com as condições de garantia
+  apresentadas no atendimento e definidas em contrato; venda, aluguel, portal
+  para anunciantes, gestão para imobiliárias)
 - **Projeto Casa Própria somente no rodapé**: página com texto e vídeo editáveis no
   painel, formulário que vira lead e botão de WhatsApp — sem prometer entrada nem data;
   inclui a seção **Visita virtual da casa modelo em 3D** (estrutura/interior, link e
@@ -74,7 +75,7 @@ site público + painel administrativo, em Node.js **sem dependências externas**
 
 **Persistência**
 - Banco JSON em `data/db.json` (criado na 1ª execução, semeado com os 2 exemplos de `js/data.js`)
-- Fotos enviadas em `uploads/`
+- Fotos enviadas em `uploads/` (ou `UPLOADS_DIR`, se definido no `.env`)
 - `data/`, `uploads/*` (exceto `.gitkeep`) e `.env` estão no `.gitignore`: **não vão
   para o GitHub** — backup dessas pastas no servidor é obrigatório.
 
