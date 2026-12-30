@@ -24,6 +24,10 @@ EOF
   echo "INSTALL_TOKEN gerado e guardado só em $APP/.env (root)"
 fi
 chown -R portal-grupo-reis:portal-grupo-reis "$DATA"
+# Código legível só pelo usuário do serviço (tar pode vir 2770 root:nogroup)
+chown -R root:portal-grupo-reis "$APP"
+find "$APP" -type d -exec chmod 750 {} +
+find "$APP" -type f -exec chmod 640 {} +
 chown root:root "$APP/.env"; chmod 600 "$APP/.env"
 # systemd
 cp "$APP/deploy/portal-grupo-reis.service.template" /etc/systemd/system/portal-grupo-reis.service
