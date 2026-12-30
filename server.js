@@ -44,7 +44,7 @@ const CONFIG_PADRAO = {
   casaPropriaVideo: "",
   casaPropriaVisitaVirtualVideo: "",
   casaPropriaVisitaVirtualTexto: "Entre na casa antes dela ser montada no seu lote. O vídeo do modelo 3D mostra a estrutura da casa IPS, modelo inovado, e percorre os ambientes por dentro. Medidas, acabamentos e condições do seu caso são conferidos no atendimento e formalizados em contrato — aqui não prometemos valor de entrada, contemplação nem prazo de entrega.",
-  emailPlataforma: "resend", emailRemetente: "atendimento@gruporeisimobiliario.com.br", emailResponderPara: "atendimento@gruporeisimobiliario.com.br",
+  emailPlataforma: "resend", emailRemetente: "contato@portalreidoimovel.com.br", emailResponderPara: "contato@portalreidoimovel.com.br",
 };
 function seedImoveis() {
   try {
@@ -238,9 +238,9 @@ async function processarOutbox() {
             method: "POST",
             headers: { "Content-Type": "application/json", Authorization: "Bearer " + RESEND_API_KEY },
             body: JSON.stringify({
-              from: `Grupo Reis Imobiliário <${db.config.emailRemetente || db.config.email}>`,
+              from: `Portal Rei do Imóvel <${db.config.emailRemetente || "contato@portalreidoimovel.com.br"}>`,
               to: [item.para],
-              reply_to: db.config.emailResponderPara || db.config.email,
+              reply_to: db.config.emailResponderPara || "contato@portalreidoimovel.com.br",
               subject: item.assunto,
               text: item.corpo,
             }),

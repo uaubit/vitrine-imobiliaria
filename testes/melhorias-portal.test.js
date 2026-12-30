@@ -113,7 +113,7 @@ test("e-mail de recuperação sai pelo Resend com link de uso único", async () 
     "e-mail de recuperação no Resend simulado");
   const email = emailsEnviados.find((e) => /redefinir-senha\?token=/.test(e.text || ""));
   assert.match(email.subject, /Redefina sua senha/);
-  assert.match(email.from, /atendimento@gruporeisimobiliario\.com\.br/);
+  assert.match(email.from, /contato@portalreidoimovel\.com\.br/);
   portal.tokenRecuperacao = email.text.match(/token=([a-f0-9]{64})/)[1];
   assert.ok(portal.tokenRecuperacao);
   // Depois de enviado, o token não fica guardado na fila.
