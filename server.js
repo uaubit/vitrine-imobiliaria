@@ -907,7 +907,7 @@ const server = http.createServer(async (req, res) => {
 
     // ===== admin: autenticação =====
     if (rota === "/api/admin/status" && metodo === "GET")
-      return json(res, 200, { configurado: !!db.admin, logado: ehAdmin, exigeToken: !db.admin,
+      return json(res, 200, { configurado: !!db.admin, equipe: db.administradores.some((a) => a.ativo), logado: ehAdmin, exigeToken: !db.admin,
         nome: ehAdmin ? (sessao.nome || sessao.usuario) : null, nivel: ehAdmin ? (sessao.nivel || "geral") : null });
     if (rota === "/api/admin/setup" && metodo === "POST") {
       if (!rateLimit(req, "setup", 5, 3600e3)) return json(res, 429, { erro: "Muitas tentativas." });
@@ -924,9 +924,10 @@ const server = http.createServer(async (req, res) => {
     if (rota === "/api/admin/login" && metodo === "POST") {
       if (!rateLimit(req, "login-admin", 10, 15 * 60e3)) return json(res, 429, { erro: "Muitas tentativas. Aguarde alguns minutos." });
       const b = await lerJSON(req);
-      if (!db.admin) return json(res, 409, { erro: "Admin ainda não configurado." });
       const login = limparTexto(b.usuario, 120);
-      if (login === db.admin.usuario && confereSenha(b.senha, db.admin)) {
+      // Equipe (db.administradores) pode entrar mesmo antes do 1º acesso do
+      // principal; o setup do principal continua exigindo o INSTALL_TOKEN.
+      if (db.admin && login === db.admin.usuario && confereSenha(b.senha, db.admin)) {
         const token = novaSessao({ tipo: "admin", id: "principal", usuario: db.admin.usuario, nome: db.admin.usuario, nivel: "geral" });
         return json(res, 200, { ok: true, nivel: "geral" }, { "Set-Cookie": cookieSessao(req, token) });
       }
@@ -1064,7 +1065,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 400, { erro: "Informe nome e e-mail válido (o e-mail é o login)." });
         if (!NIVEIS_ADMIN.includes(b.nivel)) return json(res, 400, { erro: "Nível inválido: geral, editor ou moderador." });
         if (!senhaAdminForte(b.senha)) return json(res, 400, { erro: "Senha inicial: mínimo 12 caracteres, com letras e números." });
-        if (db.administradores.some((a) => a.email === email) || email === db.admin.usuario)
+        if (db.administradores.some((a) => a.email === email) || email === db.admin?.usuario)
           return json(res, 409, { erro: "Já existe administrador com esse login." });
         const adm = { id: idNovo("AD-"), nome, email, nivel: b.nivel, ativo: true, ...novoHash(String(b.senha)), criadoEm: new Date().toISOString() };
         db.administradores.push(adm); saveDB(db);

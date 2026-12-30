@@ -20,17 +20,30 @@ async function telaLogin() {
   const status = await api("/api/admin/status");
   if (status.logado) return telaResumo();
   const primeiro = !status.configurado;
+  // Equipe já cadastrada entra normalmente mesmo antes do 1º acesso do
+  // principal; a criação do principal (com token) fica logo abaixo.
+  const soSetup = primeiro && !status.equipe;
   app.innerHTML = `<div class="login-caixa">
     <img src="assets/logo-gri.jpg" alt="Grupo Reis">
-    <h2>${primeiro ? "Primeiro acesso" : "Painel Administrativo"}</h2>
-    <p>${primeiro ? "Crie o administrador com o token de instalação definido no servidor (INSTALL_TOKEN). Senha: mínimo 12 caracteres, com letras e números." : "Entre para gerenciar o portal. Administradores da equipe entram com o e-mail cadastrado."}</p>
+    <h2>${soSetup ? "Primeiro acesso" : "Painel Administrativo"}</h2>
+    <p>${soSetup ? "Crie o administrador com o token de instalação definido no servidor (INSTALL_TOKEN). Senha: mínimo 12 caracteres, com letras e números." : "Entre para gerenciar o portal. Administradores da equipe entram com o e-mail cadastrado."}</p>
     <form id="formLogin">
       <div class="campo"><label>Usuário ou e-mail</label><input name="usuario" required autocomplete="username" placeholder="admin"></div>
-      <div class="campo"><label>Senha</label><input name="senha" type="password" required autocomplete="${primeiro ? "new-password" : "current-password"}"></div>
-      ${primeiro ? `<div class="campo"><label>Token de instalação</label><input name="token" type="password" required></div>` : ""}
-      <button class="btn" style="width:100%" type="submit">${primeiro ? "Criar acesso e entrar" : "Entrar"}</button>
+      <div class="campo"><label>Senha</label><input name="senha" type="password" required autocomplete="${soSetup ? "new-password" : "current-password"}"></div>
+      ${soSetup ? `<div class="campo"><label>Token de instalação</label><input name="token" type="password" required></div>` : ""}
+      <button class="btn" style="width:100%" type="submit">${soSetup ? "Criar acesso e entrar" : "Entrar"}</button>
       <p class="erro" id="loginErro"></p>
     </form>
+    ${primeiro && status.equipe ? `<hr style="margin:20px 0">
+    <h3>Primeiro acesso do administrador principal</h3>
+    <p>Crie o acesso principal com o token de instalação definido no servidor (INSTALL_TOKEN). Senha: mínimo 12 caracteres, com letras e números.</p>
+    <form id="formSetup">
+      <div class="campo"><label>Usuário</label><input name="usuario" required autocomplete="username" placeholder="admin"></div>
+      <div class="campo"><label>Senha</label><input name="senha" type="password" required autocomplete="new-password"></div>
+      <div class="campo"><label>Token de instalação</label><input name="token" type="password" required></div>
+      <button class="btn btn-contorno" style="width:100%" type="submit">Criar acesso e entrar</button>
+      <p class="erro" id="setupErro"></p>
+    </form>` : ""}
     ${primeiro ? "" : `<p style="text-align:center;margin-top:14px"><a href="#" id="linkEsqueci">Esqueci minha senha</a></p>
     <form id="formRedefinir" style="display:none;margin-top:10px">
       <p>Redefina o acesso do administrador principal com o token de instalação do servidor (INSTALL_TOKEN). As sessões antigas são encerradas.</p>
@@ -42,8 +55,14 @@ async function telaLogin() {
     </form>`}</div>`;
   document.getElementById("formLogin").addEventListener("submit", async (e) => {
     e.preventDefault();
-    try { await api(primeiro ? "/api/admin/setup" : "/api/admin/login", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(e.target))) }); telaResumo(); }
+    try { await api(soSetup ? "/api/admin/setup" : "/api/admin/login", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(e.target))) }); telaResumo(); }
     catch (err) { document.getElementById("loginErro").textContent = err.message; }
+  });
+  const formSetup = document.getElementById("formSetup");
+  if (formSetup) formSetup.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try { await api("/api/admin/setup", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(e.target))) }); telaResumo(); }
+    catch (err) { document.getElementById("setupErro").textContent = err.message; }
   });
   const linkEsqueci = document.getElementById("linkEsqueci");
   if (linkEsqueci) {
