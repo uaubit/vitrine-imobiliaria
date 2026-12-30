@@ -1,0 +1,19 @@
+[Unit]
+Description=Portal Grupo Reis (portalreidoimovel.com.br)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/portal-grupo-reis
+EnvironmentFile=/opt/portal-grupo-reis/.env
+ExecStart=/usr/bin/node server.js
+Restart=always
+RestartSec=3
+User=portal-grupo-reis
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/var/lib/portal-grupo-reis
+
+[Install]
+WantedBy=multi-user.target

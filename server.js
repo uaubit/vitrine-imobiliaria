@@ -63,7 +63,10 @@ function loadDB() {
       db = null;
     }
   }
-  if (!db) db = { imoveis: seedImoveis(), leads: [], admin: null };
+  // Produção nasce com a vitrine limpa: imóveis de exemplo só entram com
+  // SEED_EXEMPLOS=1 (demonstração local), nunca fingindo ser anúncio real.
+  if (!db) db = { imoveis: process.env.SEED_EXEMPLOS === "1" ? seedImoveis() : [], leads: [], admin: null };
+  if (db.admin && (!db.admin.salt || !db.admin.hash)) db.admin = null; // admin vazio/corrompido não trava o 1º acesso
   db.config = { ...CONFIG_PADRAO, ...(db.config || {}) };
   db.leads ||= []; db.usuarios ||= []; db.pagamentos ||= []; db.administradores ||= [];
   db.carrossel ||= [
@@ -419,10 +422,14 @@ const server = http.createServer(async (req, res) => {
       if (rota === "/api/anunciante/imoveis" && metodo === "POST") {
         if (!rateLimit(req, "anuncio", 20, 3600e3)) return json(res, 429, { erro: "Muitos anúncios em pouco tempo." });
         const corpo = await lerJSON(req);
-        const precisaPagar = ["corretor", "imobiliaria"].includes(usuarioLogado.tipo) && !usuarioLogado.isento && numero(db.config.taxaPublicacao) > 0;
+        // Modo seguro: sem chave Pix configurada no painel, não cobra nada —
+        // o anúncio vai direto para a moderação até a chave ser cadastrada.
+        const precisaPagar = ["corretor", "imobiliaria"].includes(usuarioLogado.tipo) && !usuarioLogado.isento &&
+          numero(db.config.taxaPublicacao) > 0 && !!limparTexto(db.config.pixChave, 200);
         // Anunciante não escolhe código, destaque nem selo de exemplo.
         const imovel = validarImovel({ ...corpo, id: "", destaque: false, exemplo: false, anuncianteId: usuarioLogado.id, status: precisaPagar ? "aguardando_pagamento" : "pendente_moderacao" });
         if (!imovel.titulo) return json(res, 400, { erro: "Informe o título do imóvel." });
+        if (!imovel.cidade) return json(res, 400, { erro: "Informe a cidade do imóvel." });
         db.imoveis.unshift(imovel);
         let pagamento = null;
         if (precisaPagar) {
@@ -774,7 +781,9 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => {
+// Em produção escuta só no localhost (Nginx faz o proxy); HOST=0.0.0.0 libera.
+const HOST = process.env.HOST || (PRODUCAO ? "127.0.0.1" : undefined);
+server.listen(PORT, HOST, () => {
   console.log(`Portal Grupo Reis em http://localhost:${PORT} | admin em /admin`);
   if (!db.admin) console.log("Admin não configurado: defina INSTALL_TOKEN e crie o acesso em /admin.");
 });

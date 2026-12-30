@@ -13,7 +13,7 @@ const fmtPreco = (i) => Number(i.preco) > 0 ? Number(i.preco).toLocaleString("pt
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const whatsLink = (t) => `https://wa.me/${CONFIG.whatsapp || "558005900466"}?text=${encodeURIComponent(t)}`;
 const ROTULO_TIPO = { casa: "Casa", apartamento: "Apartamento", lote: "Lote", loja: "Loja", cobertura: "Cobertura", condominio: "Condomínio", galpao: "Galpão", sitio: "Sítio / chácara", outro: "Outro" };
-const fotoDe = (i) => (i.fotos && i.fotos[0]) || i.foto || "";
+const fotoDe = (i) => (i.fotos && i.fotos[0]) || i.foto || "assets/hero-casa.jpg";
 const semAcento = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 const buscaCombina = (texto, q) => semAcento(q).split(/\s+/).filter(Boolean).every((palavra) => semAcento(texto).includes(palavra));
 const youtubeId = (u) => (String(u || "").match(/(?:youtube\.com\/(?:watch\?[^#]*\bv=|shorts\/|live\/|embed\/|v\/)|youtu\.be\/)([\w-]{6,20})/) || [])[1] || "";
