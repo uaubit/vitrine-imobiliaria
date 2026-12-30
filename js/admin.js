@@ -450,8 +450,8 @@ async function telaConfig() {
       ${campo("casaPropriaTitulo", "Título da página", c.casaPropriaTitulo)}
       <div class="campo"><label>Texto (sem prometer entrada nem data)</label><textarea name="casaPropriaTexto" rows="4">${esc(c.casaPropriaTexto)}</textarea></div>
       ${campo("casaPropriaVideo", "Vídeo explicativo do YouTube (link)", c.casaPropriaVideo)}
-      ${campo("casaPropriaVisitaVirtualVideo", "Visita virtual 3D da casa modelo — vídeo (link)", c.casaPropriaVisitaVirtualVideo)}
-      <div class="campo"><label>Texto da visita virtual 3D (sem prometer entrada, contemplação ou prazo)</label><textarea name="casaPropriaVisitaVirtualTexto" rows="3">${esc(c.casaPropriaVisitaVirtualTexto || "")}</textarea></div>
+      ${campo("casaPropriaVisitaVirtualVideo", "Vídeo de apresentação da Casa Própria — vídeo (link)", c.casaPropriaVisitaVirtualVideo)}
+      <div class="campo"><label>Texto do vídeo de apresentação (sem prometer entrada, contemplação ou prazo)</label><textarea name="casaPropriaVisitaVirtualTexto" rows="3">${esc(c.casaPropriaVisitaVirtualTexto || "")}</textarea></div>
       <h3 style="margin:22px 0 12px">Envio de e-mails</h3>
       <div class="duas">
         <div class="campo"><label>Plataforma</label><select name="emailPlataforma">

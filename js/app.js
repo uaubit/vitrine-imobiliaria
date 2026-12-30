@@ -333,17 +333,17 @@ function paginaCasaPropria() {
   const vidVisita = youtubeId(CONFIG.casaPropriaVisitaVirtualVideo);
   app.innerHTML = `<section class="secao"><h2>${esc(CONFIG.casaPropriaTitulo || "Projeto Casa Própria")}</h2>
     <p class="sub">${esc(CONFIG.casaPropriaTexto || "")}</p>
-    <p><button class="btn btn-contorno" type="button" id="btnVisitaCasaModelo">🏠 Visita virtual da casa modelo</button></p>
+    <p><button class="btn btn-contorno" type="button" id="btnVisitaCasaModelo">▶ Vídeo de apresentação da Casa Própria</button></p>
     ${vid ? `<div class="video-embed" style="max-width:820px"><iframe src="https://www.youtube-nocookie.com/embed/${vid}" title="Vídeo do Projeto Casa Própria" allowfullscreen loading="lazy"></iframe></div>` : ""}
     <div id="visitaVirtualCasa" class="visita-casa">
-      <h3 style="margin:32px 0 10px">Visita virtual — casa modelo em 3D</h3>
-      <p class="sub">${esc(CONFIG.casaPropriaVisitaVirtualTexto || "Conheça a casa modelo em 3D: a estrutura e como ela fica por dentro.")}</p>
+      <h3 style="margin:32px 0 10px">Vídeo de apresentação da Casa Própria</h3>
+      <p class="sub">${esc(CONFIG.casaPropriaVisitaVirtualTexto || "Assista ao vídeo e entenda o projeto: como a casa é e como tudo funciona.")}</p>
       ${vidVisita
-        ? `<div class="video-embed" style="max-width:820px"><iframe src="https://www.youtube-nocookie.com/embed/${vidVisita}" title="Visita virtual da casa modelo em 3D" allowfullscreen loading="lazy"></iframe></div>`
-        : `<div class="parede" style="max-width:820px"><h3>Visita virtual em preparação</h3>
-            <p>Estamos preparando o vídeo em 3D da casa modelo, mostrando a estrutura e o interior. Enquanto isso, chame no WhatsApp para conhecer o projeto.</p>
+        ? `<div class="video-embed" style="max-width:820px"><iframe src="https://www.youtube-nocookie.com/embed/${vidVisita}" title="Vídeo de apresentação da Casa Própria" allowfullscreen loading="lazy"></iframe></div>`
+        : `<div class="parede" style="max-width:820px"><h3>Vídeo em preparação</h3>
+            <p>Estamos preparando o vídeo de apresentação do projeto, mostrando a casa e como tudo funciona. Enquanto isso, chame no WhatsApp para conhecer o projeto.</p>
             <a class="btn btn-verde" target="_blank" rel="noopener" href="${whatsLink("Olá! Quero conhecer o Projeto Casa Própria e a casa modelo.")}">💬 WhatsApp ${esc(CONFIG.whatsappExibicao || "0800 590 0466")}</a></div>`}
-      <p style="color:var(--texto-suave);font-size:.9rem">A visita virtual é ilustrativa e não promete valor de entrada, contemplação nem prazo de entrega. As condições completas são apresentadas e confirmadas por escrito antes de qualquer assinatura.</p>
+      <p style="color:var(--texto-suave);font-size:.9rem">O vídeo é ilustrativo e não promete valor de entrada, contemplação nem prazo de entrega. As condições completas são apresentadas e confirmadas por escrito antes de qualquer assinatura.</p>
     </div>
     <div class="contato-grade" style="margin-top:32px">
       <form class="formulario" id="formCasaPropria">

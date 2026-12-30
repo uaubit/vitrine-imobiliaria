@@ -44,7 +44,7 @@ const CONFIG_PADRAO = {
   casaPropriaTexto: "O Projeto Casa Própria é o programa do Grupo Reis Imobiliário para quem tem um lote e quer construir a casa própria com organização e acompanhamento, sem depender de financiamento bancário de 30 anos.\n\nComo funciona: as condições completas são apresentadas pela nossa equipe no atendimento e formalizadas em contrato antes de qualquer assinatura. Quando a modalidade envolver consórcio, ele é administrado por administradora autorizada pelo Banco Central — o Grupo Reis faz o atendimento, a captação e a construção conforme o contrato.\n\nA casa é a nossa casa IPS, modelo inovado, montada pela equipe do Grupo Reis no lote do participante. Para isso, o participante precisa ter o lote e providenciar o radier (a base da casa) conforme a especificação que a nossa equipe passa.\n\nComo contratar: fale com a nossa equipe pelo WhatsApp ou pelo formulário desta página. Valores de entrada e prazos de entrega são definidos em contrato, caso a caso — por isso não prometemos número fechado aqui.",
   casaPropriaVideo: "",
   casaPropriaVisitaVirtualVideo: "",
-  casaPropriaVisitaVirtualTexto: "Entre na casa antes dela ser montada no seu lote. O vídeo do modelo 3D mostra a estrutura da casa IPS, modelo inovado, e percorre os ambientes por dentro. Medidas, acabamentos e condições do seu caso são conferidos no atendimento e formalizados em contrato — aqui não prometemos valor de entrada, contemplação nem prazo de entrega.",
+  casaPropriaVisitaVirtualTexto: "Assista ao vídeo e entenda o projeto: como a casa IPS, modelo inovado, é montada no seu lote e como tudo funciona, do atendimento à construção. Medidas, acabamentos e condições do seu caso são conferidos no atendimento e formalizados em contrato — aqui não prometemos valor de entrada, contemplação nem prazo de entrega.",
   emailPlataforma: "resend", emailRemetente: "contato@portalreidoimovel.com.br", emailResponderPara: "contato@portalreidoimovel.com.br",
 };
 function seedImoveis() {
@@ -70,6 +70,9 @@ function loadDB() {
   if (!db) db = { imoveis: process.env.SEED_EXEMPLOS === "1" ? seedImoveis() : [], leads: [], admin: null };
   if (db.admin && (!db.admin.salt || !db.admin.hash)) db.admin = null; // admin vazio/corrompido não trava o 1º acesso
   db.config = { ...CONFIG_PADRAO, ...(db.config || {}) };
+  // 30/12/2026: seção virou "Vídeo de apresentação da Casa Própria" (Eudes);
+  // só troca se o texto gravado ainda for o padrão antigo, sem apagar edição do painel.
+  if (db.config.casaPropriaVisitaVirtualTexto === "Entre na casa antes dela ser montada no seu lote. O vídeo do modelo 3D mostra a estrutura da casa IPS, modelo inovado, e percorre os ambientes por dentro. Medidas, acabamentos e condições do seu caso são conferidos no atendimento e formalizados em contrato — aqui não prometemos valor de entrada, contemplação nem prazo de entrega.") db.config.casaPropriaVisitaVirtualTexto = CONFIG_PADRAO.casaPropriaVisitaVirtualTexto;
   db.leads ||= []; db.usuarios ||= []; db.pagamentos ||= []; db.administradores ||= [];
   db.webhooksProcessados ||= []; // ids de eventos Asaas já tratados (idempotência)
   db.recuperacoesSenha ||= []; // tokens de recuperação (só o hash, uso único)
