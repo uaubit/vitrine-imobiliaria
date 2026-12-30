@@ -27,7 +27,7 @@ const youtubeId = (u) => (String(u || "").match(/(?:youtube\.com\/(?:watch\?[^#]
 
 document.getElementById("menuBtn").addEventListener("click", () => document.getElementById("menu").classList.toggle("aberto"));
 // Atalho ao painel: 5 toques rápidos na logo (ou #painel-gri) levam ao
-// /admin (senha continua exigida); há também link no rodapé.
+// /admin (senha continua exigida); sem link visível nas páginas públicas.
 // O clique normal NÃO pode navegar de imediato: a logo é <a href="/"> e
 // cada clique recarregava a página, zerando o contador antes do 5º toque.
 // Por isso seguramos a ida para a home por 700ms; se vierem mais toques,

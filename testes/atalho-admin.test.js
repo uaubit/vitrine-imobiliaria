@@ -1,12 +1,14 @@
 // Atalho do painel 30/12/2026: 5 toques na logo sem recarregar no meio
-// (o clique normal segurava a navegação) + link visível no rodapé.
+// (o clique normal segurava a navegação). Sem link visível: o Eudes pediu
+// o atalho escondido (/admin direto ou 5 toques), nada à vista no rodapé.
 const { test } = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs"); const path = require("path");
 const ler = (p) => fs.readFileSync(path.join(__dirname, "..", p), "utf8");
 
-test("rodapé tem link visível Área do administrador para /admin", () => {
-  assert.match(ler("index.html"), /<a href="\/admin">Área do administrador<\/a>/);
+test("páginas públicas não têm link visível para /admin", () => {
+  assert.doesNotMatch(ler("index.html"), /href="\/admin"/);
+  assert.doesNotMatch(ler("index.html"), /Área do administrador/);
 });
 
 test("logo: clique não navega de imediato; 5 toques abrem /admin", () => {
