@@ -665,7 +665,7 @@ function rotear() {
   if (location.hash === "#painel-gri") { location.href = "/admin"; return; }
   let [caminho, query] = (location.hash.slice(1) || "/").split("?");
   // Link compartilhado limpo (/imovel/<código>, sem #): abre o detalhe.
-  if ((caminho === "/" || caminho === "") && location.pathname.startsWith("/imovel/"))
+  if ((caminho === "/" || caminho === "") && location.pathname !== "/")
     caminho = location.pathname;
   const params = new URLSearchParams(query || "");
   const [caminhoAnterior] = (hashAtual.slice(1) || "/").split("?");
@@ -675,9 +675,13 @@ function rotear() {
   hashAtual = location.hash || "#/";
   const restaurar = scrollParaRestaurar; scrollParaRestaurar = null;
   window.scrollTo(0, 0);
-  document.title = "Grupo Reis Imobiliário — Imóveis em Belo Horizonte e região";
+  document.title = "Portal Rei do Imóvel — Imóveis em Belo Horizonte e região | Grupo Reis";
   if (caminho === "/" || caminho === "") paginaHome();
-  else if (caminho === "/imoveis") paginaImoveis(params);
+  else if (caminho === "/imoveis" || caminho.startsWith("/imoveis/")) {
+    if (caminho.startsWith("/imoveis/") && !params.get("q"))
+      params.set("q", caminho.slice(9).split("/").map((x) => decodeURIComponent(x).replace(/-/g, " ")).join(" "));
+    paginaImoveis(params);
+  }
   else if (caminho.startsWith("/imovel/")) paginaDetalhe(decodeURIComponent(caminho.slice(8)), params);
   else if (caminho === "/servicos") paginaServicos();
   else if (caminho === "/anuncie") paginaAnuncie();

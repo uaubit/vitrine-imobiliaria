@@ -173,8 +173,11 @@ Rollback: `git checkout <commit-anterior> && pm2 restart portal-grupo-reis`
 
 - **Backup automático**: agendar cópia diária de `data/db.json` + `uploads/` para fora
   do KVM (ex.: `rsync`/`scp` ou snapshot Hostinger) e testar a restauração.
-- **SEO**: definir `SITE_URL`, conferir `robots.txt`/`sitemap.xml`; evolução futura:
-  URLs limpas/páginas por imóvel renderizadas no servidor e dados estruturados.
+- **SEO** (30/12/2026): canonical sem www (www→301), `robots.txt`/`sitemap.xml`
+  absolutos, páginas limpas (`/imoveis`, `/servicos`, `/anuncie`, `/contato`,
+  `/projeto-casa-propria`, `/privacidade`), páginas por cidade/bairro só com imóvel
+  ativo no local, schema.org (WebSite/RealEstateAgent/RealEstateListing/BreadcrumbList),
+  gzip e cache. Passo do Search Console: ver `deploy/SEO-GOOGLE.md`.
 - **LGPD**: página de privacidade e aviso de cookies já existem; manter canal de
   direitos do titular (e-mail/WhatsApp) e rotina de exclusão de leads a pedido.
 - **Performance**: fotos otimizadas/WebP; proxy (Caddy/Nginx) com compressão e cache;

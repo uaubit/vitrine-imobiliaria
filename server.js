@@ -6,6 +6,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
+const zlib = require("zlib");
 
 const ROOT = __dirname;
 // Carrega .env simples (KEY=VALUE), sem sobrescrever variáveis já definidas.
@@ -528,10 +529,11 @@ const MIME = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "
 function servirArquivo(req, res, caminho) {
   fs.readFile(caminho, (err, dados) => {
     if (err) { cabecalhosSeguranca(res); res.writeHead(404); return res.end("Não encontrado"); }
-    cabecalhosSeguranca(res);
     const ext = path.extname(caminho).toLowerCase();
-    res.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream", "Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=86400" });
-    res.end(dados);
+    const cache = ext === ".html" ? "no-cache"
+      : caminho.includes(path.sep + "uploads" + path.sep) ? "public, max-age=604800"
+      : "public, max-age=86400, stale-while-revalidate=604800";
+    responderTexto(req, res, 200, MIME[ext] || "application/octet-stream", dados, cache);
   });
 }
 function tipoImagemReal(buf) {
@@ -560,13 +562,52 @@ function urlAbsoluta(req, caminho) {
 const precoTexto = (i) => Number(i.preco) > 0
   ? "R$ " + Number(i.preco).toLocaleString("pt-BR") + (i.finalidade === "aluguel" ? "/mês" : "")
   : "Sob consulta";
+const PAGINAS_SEO = {
+  "/": { titulo: "Portal Rei do Imóvel — Imóveis em Belo Horizonte e região | Grupo Reis",
+    descricao: "Portal Rei do Imóvel, do Grupo Reis Imobiliário: casas, apartamentos, lotes e lojas para comprar e alugar em Belo Horizonte e região metropolitana. Anuncie seu imóvel." },
+  "/imoveis": { titulo: "Imóveis à venda e para alugar em Belo Horizonte e região | Portal Rei do Imóvel",
+    descricao: "Veja casas, apartamentos, lotes e lojas à venda e para alugar em Belo Horizonte e região metropolitana no Portal Rei do Imóvel, do Grupo Reis Imobiliário." },
+  "/servicos": { titulo: "Serviços imobiliários em Belo Horizonte | Grupo Reis Imobiliário",
+    descricao: "Administração de aluguéis, venda de imóveis e lotes e divulgação de anúncios em Belo Horizonte e região, com atendimento do Grupo Reis Imobiliário." },
+  "/anuncie": { titulo: "Anuncie seu imóvel | Portal Rei do Imóvel",
+    descricao: "Proprietários, corretores e imobiliárias: anuncie seu imóvel no Portal Rei do Imóvel e alcance quem procura comprar ou alugar em Belo Horizonte e região." },
+  "/contato": { titulo: "Contato | Portal Rei do Imóvel — Grupo Reis Imobiliário",
+    descricao: "Fale com o Grupo Reis Imobiliário pelo WhatsApp 0800 590 0466: imóveis para comprar e alugar e administração de aluguéis em Belo Horizonte e região." },
+  "/projeto-casa-propria": { titulo: "Projeto Casa Própria | Grupo Reis Imobiliário",
+    descricao: "Conheça o Projeto Casa Própria do Grupo Reis Imobiliário e a casa IPS, modelo inovado, para construir no seu lote em Belo Horizonte e região." },
+  "/privacidade": { titulo: "Privacidade (LGPD) | Portal Rei do Imóvel",
+    descricao: "Como o Portal Rei do Imóvel, do Grupo Reis Imobiliário, coleta, usa e protege os dados enviados por visitantes e anunciantes." },
+};
+const slugSeo = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+// Páginas por cidade/bairro só existem quando há imóvel ativo lá (sem página fina).
+function locaisSeo() {
+  const cidades = new Map();
+  for (const i of db.imoveis.filter((x) => x.status === "ativo" && x.cidade)) {
+    const cs = slugSeo(i.cidade); if (!cs) continue;
+    if (!cidades.has(cs)) cidades.set(cs, { cidade: i.cidade, bairros: new Map() });
+    const bs = slugSeo(i.bairro);
+    if (bs && i.bairro) cidades.get(cs).bairros.set(bs, i.bairro);
+  }
+  return cidades;
+}
+function metaPagina(req, caminho) {
+  const base = { imagem: urlAbsoluta(req, FOTO_PADRAO_OG), url: urlAbsoluta(req, caminho.replace(/^\//, "")) };
+  if (PAGINAS_SEO[caminho]) return { ...PAGINAS_SEO[caminho], ...base, caminho };
+  const m = caminho.match(/^\/imoveis\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?$/);
+  if (m) {
+    const loc = locaisSeo().get(m[1]);
+    if (loc && (!m[2] || loc.bairros.has(m[2]))) {
+      const onde = m[2] ? `${loc.bairros.get(m[2])}, ${loc.cidade}` : loc.cidade;
+      return { ...base, caminho,
+        titulo: `Imóveis à venda e para alugar em ${onde} | Portal Rei do Imóvel`,
+        descricao: `Casas, apartamentos, lotes e lojas à venda e para alugar em ${onde} no Portal Rei do Imóvel, do Grupo Reis Imobiliário. Veja os anúncios disponíveis.` };
+    }
+  }
+  return null;
+}
 function metaCompartilhamento(req, imovel) {
-  if (!imovel) return {
-    titulo: "Grupo Reis Imobiliário — Imóveis em Belo Horizonte e região",
-    descricao: "Imóveis para comprar e alugar em Belo Horizonte e região.",
-    imagem: urlAbsoluta(req, FOTO_PADRAO_OG),
-    url: urlAbsoluta(req, ""),
-  };
+  if (!imovel) return metaPagina(req, "/");
   const fotoPublica = imovel.paredeCadastro && Number(imovel.fotosLivres ?? 2) < 1
     ? "" : (imovel.fotos?.[0] || imovel.foto || "");
   const resumo = String(imovel.descricao || "").replace(/\s+/g, " ").trim().slice(0, 140);
@@ -575,29 +616,88 @@ function metaCompartilhamento(req, imovel) {
     descricao: `${imovel.finalidade === "aluguel" ? "Para alugar" : "À venda"} · ${precoTexto(imovel)} · ${imovel.bairro}, ${imovel.cidade}.${resumo ? " " + resumo : ""}`.slice(0, 200),
     imagem: urlAbsoluta(req, fotoPublica || FOTO_PADRAO_OG),
     url: urlAbsoluta(req, "imovel/" + encodeURIComponent(imovel.id)),
+    caminho: "/imovel/" + encodeURIComponent(imovel.id), imovel,
   };
+}
+// Dados estruturados schema.org (sem vazar o que a parede de cadastro esconde).
+function jsonLdSeo(req, meta) {
+  const raiz = urlAbsoluta(req, "");
+  const org = { "@type": "RealEstateAgent", "@id": raiz + "#organizacao", name: "Grupo Reis Imobiliário",
+    url: raiz, logo: urlAbsoluta(req, "assets/logo-gri.jpg"), telephone: "+55-800-590-0466",
+    email: "atendimento@gruporeisimobiliario.com.br",
+    address: { "@type": "PostalAddress", addressLocality: "Belo Horizonte", addressRegion: "MG", addressCountry: "BR" },
+    areaServed: "Belo Horizonte e região metropolitana" };
+  const grafo = [org,
+    { "@type": "WebSite", "@id": raiz + "#site", url: raiz, name: "Portal Rei do Imóvel",
+      inLanguage: "pt-BR", publisher: { "@id": raiz + "#organizacao" } }];
+  const migalhas = [{ "@type": "ListItem", position: 1, name: "Início", item: raiz }];
+  if (meta.imovel) {
+    const i = meta.imovel, pub = imovelPublico(i, false);
+    migalhas.push({ "@type": "ListItem", position: 2, name: "Imóveis", item: urlAbsoluta(req, "imoveis") },
+      { "@type": "ListItem", position: 3, name: i.titulo, item: meta.url });
+    const tipoRes = { casa: "House", apartamento: "Apartment", cobertura: "Apartment", condominio: "House" }[i.tipo] || "Residence";
+    const residencia = { "@type": tipoRes, name: i.titulo,
+      address: { "@type": "PostalAddress", addressLocality: i.cidade, addressRegion: "MG", addressCountry: "BR",
+        ...(pub.endereco ? { streetAddress: pub.endereco } : {}) } };
+    if (pub.quartos) residencia.numberOfBedrooms = pub.quartos;
+    if (pub.banheiros) residencia.numberOfBathroomsTotal = pub.banheiros;
+    if (pub.area) residencia.floorSize = { "@type": "QuantitativeValue", value: pub.area, unitCode: "MTK" };
+    grafo.push({ "@type": "RealEstateListing", "@id": meta.url + "#anuncio", url: meta.url,
+      name: i.titulo, description: meta.descricao, image: meta.imagem, inLanguage: "pt-BR",
+      datePosted: i.criadoEm || undefined, mainEntity: residencia,
+      offers: { "@type": "Offer", url: meta.url, priceCurrency: "BRL",
+        ...(Number(i.preco) > 0 ? { price: Number(i.preco) } : {}),
+        availability: i.status === "ativo" ? "https://schema.org/InStock" : "https://schema.org/SoldOut",
+        seller: { "@id": raiz + "#organizacao" } } });
+  } else if (meta.caminho && meta.caminho !== "/") {
+    migalhas.push({ "@type": "ListItem", position: 2, name: meta.titulo.split("|")[0].trim(), item: meta.url });
+    grafo.push({ "@type": "WebPage", "@id": meta.url + "#pagina", url: meta.url, name: meta.titulo,
+      description: meta.descricao, inLanguage: "pt-BR", isPartOf: { "@id": raiz + "#site" } });
+  }
+  if (migalhas.length > 1)
+    grafo.push({ "@type": "BreadcrumbList", itemListElement: migalhas });
+  return JSON.stringify({ "@context": "https://schema.org", "@graph": grafo }).replace(/</g, "\\u003c");
+}
+function responderTexto(req, res, status, tipo, corpo, cache = "no-cache") {
+  cabecalhosSeguranca(res);
+  const buf = Buffer.isBuffer(corpo) ? corpo : Buffer.from(corpo);
+  const compressivel = /text\/|javascript|xml|json/.test(tipo) && buf.length > 512;
+  if (compressivel && /\bgzip\b/.test(req.headers["accept-encoding"] || "")) {
+    const gz = zlib.gzipSync(buf);
+    res.writeHead(status, { "Content-Type": tipo, "Cache-Control": cache,
+      "Content-Encoding": "gzip", "Vary": "Accept-Encoding", "Content-Length": gz.length });
+    return res.end(gz);
+  }
+  res.writeHead(status, { "Content-Type": tipo, "Cache-Control": cache, "Content-Length": buf.length });
+  res.end(buf);
 }
 function servirIndex(req, res, meta, status = 200) {
   fs.readFile(path.join(ROOT, "index.html"), "utf8", (err, html) => {
     if (err) { cabecalhosSeguranca(res); res.writeHead(500); return res.end("Erro interno"); }
     const tags = [
+      `<link rel="canonical" href="${escaparHtml(meta.url)}">`,
       `<meta property="og:title" content="${escaparHtml(meta.titulo)}">`,
       `<meta property="og:description" content="${escaparHtml(meta.descricao)}">`,
+      `<meta property="og:type" content="${meta.imovel ? "article" : "website"}">`,
+      `<meta property="og:site_name" content="Portal Rei do Imóvel">`,
+      `<meta property="og:locale" content="pt_BR">`,
       `<meta property="og:image" content="${escaparHtml(meta.imagem)}">`,
       `<meta property="og:url" content="${escaparHtml(meta.url)}">`,
       `<meta name="twitter:card" content="summary_large_image">`,
       `<meta name="twitter:title" content="${escaparHtml(meta.titulo)}">`,
       `<meta name="twitter:description" content="${escaparHtml(meta.descricao)}">`,
       `<meta name="twitter:image" content="${escaparHtml(meta.imagem)}">`,
+      `<script type="application/ld+json">${jsonLdSeo(req, meta)}</script>`,
     ].join("\n");
     const pagina = html
       .replace(/<title>[^<]*<\/title>/, `<title>${escaparHtml(meta.titulo)}</title>`)
       .replace(/<meta name="description" content="[^"]*">/,
         `<meta name="description" content="${escaparHtml(meta.descricao)}">`)
-      .replace(/<meta property="og:title" content="[^"]*">\s*<meta property="og:description" content="[^"]*">/, tags);
-    cabecalhosSeguranca(res);
-    res.writeHead(status, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" });
-    res.end(pagina);
+      .replace(/<link rel="canonical"[^>]*>\n/, "")
+      .replace(/<meta property="og:[^>]*>\n?/g, "")
+      .replace(/<meta name="twitter:[^>]*>\n?/g, "")
+      .replace("<!--SEO_JSONLD-->", tags);
+    responderTexto(req, res, status, "text/html; charset=utf-8", pagina);
   });
 }
 
@@ -605,6 +705,14 @@ function servirIndex(req, res, meta, status = 200) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   const rota = url.pathname, metodo = req.method;
+  // Canonical: sem www (301 preservando caminho e query).
+  const hostReq = String(req.headers.host || "").toLowerCase();
+  if (hostReq.startsWith("www.")) {
+    cabecalhosSeguranca(res);
+    res.writeHead(301, { Location: "https://" + hostReq.slice(4) + url.pathname + url.search });
+    return res.end();
+  }
+  if (metodo === "HEAD") { const fim = res.end.bind(res); res.end = () => fim(); }
   const sessao = sessaoDoReq(req);
   const ehAdmin = sessao?.tipo === "admin";
   const usuarioLogado = sessao?.tipo === "usuario" ? db.usuarios.find((u) => u.id === sessao.id && u.ativo) : null;
@@ -1205,20 +1313,29 @@ const server = http.createServer(async (req, res) => {
     }
 
     // ===== SEO básico =====
-    if (rota === "/robots.txt" && metodo === "GET") {
-      cabecalhosSeguranca(res); res.writeHead(200, { "Content-Type": "text/plain" });
-      return res.end("User-agent: *\nAllow: /\nDisallow: /admin\nSitemap: /sitemap.xml\n");
+    if (rota === "/robots.txt" && (metodo === "GET" || metodo === "HEAD")) {
+      return responderTexto(req, res, 200, "text/plain; charset=utf-8",
+        "User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\nSitemap: " +
+        urlAbsoluta(req, "sitemap.xml") + "\n", "public, max-age=86400");
     }
-    if (rota === "/sitemap.xml" && metodo === "GET") {
-      const base = process.env.SITE_URL || "";
-      const urls = ["/", ...db.imoveis.filter((i) => i.status === "ativo").map((i) => "/imovel/" + encodeURIComponent(i.id))];
-      cabecalhosSeguranca(res); res.writeHead(200, { "Content-Type": "application/xml" });
-      return res.end(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${base}${u}</loc></url>`).join("")}</urlset>`);
+    if (rota === "/sitemap.xml" && (metodo === "GET" || metodo === "HEAD")) {
+      const entradas = Object.keys(PAGINAS_SEO).map((u) => ({ u }));
+      for (const [cs, loc] of locaisSeo()) {
+        entradas.push({ u: "/imoveis/" + cs });
+        for (const bs of loc.bairros.keys()) entradas.push({ u: `/imoveis/${cs}/${bs}` });
+      }
+      for (const i of db.imoveis.filter((x) => x.status === "ativo"))
+        entradas.push({ u: "/imovel/" + encodeURIComponent(i.id), mod: (i.criadoEm || "").slice(0, 10) });
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` +
+        entradas.map((e) => `<url><loc>${escaparHtml(urlAbsoluta(req, e.u.replace(/^\//, "")))}</loc>` +
+          (e.mod ? `<lastmod>${e.mod}</lastmod>` : "") + `</url>`).join("") + `</urlset>\n`;
+      return responderTexto(req, res, 200, "application/xml; charset=utf-8", xml, "public, max-age=3600");
     }
 
     // ===== estáticos (lista branca) =====
-    if (metodo !== "GET") { cabecalhosSeguranca(res); res.writeHead(405); return res.end("Método não permitido"); }
-    if (rota === "/") return servirIndex(req, res, metaCompartilhamento(req, null));
+    if (metodo !== "GET" && metodo !== "HEAD") { cabecalhosSeguranca(res); res.writeHead(405); return res.end("Método não permitido"); }
+    const metaLimpa = metaPagina(req, rota);
+    if (metaLimpa) return servirIndex(req, res, metaLimpa);
     const mPaginaImovel = rota.match(/^\/imovel\/(.+)$/);
     if (mPaginaImovel) {
       const i = db.imoveis.find((x) => x.id === decodeURIComponent(mPaginaImovel[1]) &&
