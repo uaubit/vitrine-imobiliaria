@@ -259,7 +259,6 @@ function emailHtml(item) {
 <tr><td align="center" bgcolor="#0d0d0d" style="background-color:#0d0d0d;padding:30px 24px 24px;border-bottom:4px solid #c9a227;">
 <div style="font-family:Georgia,'Times New Roman',serif;font-size:34px;line-height:1.1;letter-spacing:3px;color:#d8b84a;font-weight:bold;">PORTAL REI</div>
 <div style="font-family:Arial,Helvetica,sans-serif;font-size:17px;line-height:1.3;letter-spacing:7px;color:#f5e6b8;margin-top:4px;">DO IMÓVEL</div>
-<div style="font-family:Arial,Helvetica,sans-serif;font-size:12px;letter-spacing:2px;color:#bdbdbd;margin-top:10px;">BELO HORIZONTE E REGIÃO</div>
 </td></tr>
 <tr><td style="padding:32px 34px 10px;">${paragrafos}</td></tr>
 <tr><td align="center" bgcolor="#0d0d0d" style="background-color:#0d0d0d;padding:28px 24px;border-top:4px solid #c9a227;">

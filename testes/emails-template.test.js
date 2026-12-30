@@ -72,6 +72,8 @@ test("e-mails automáticos saem com template do Portal Rei do Imóvel", async ()
     // HTML: cabeçalho, rodapé legível, atendimento e WhatsApp clicáveis.
     assert.match(email.html, /PORTAL REI/);
     assert.match(email.html, /DO IMÓVEL/);
+    assert.doesNotMatch(email.html, /BELO HORIZONTE E REGIÃO/i, "sem a frase removida a pedido do Eudes");
+    assert.doesNotMatch(email.text, /Belo Horizonte e região/i);
     assert.match(email.html, />Portal Rei do Imóvel</);
     assert.match(email.html, /mailto:atendimento@gruporeisimobiliario\.com\.br/);
     assert.match(email.html, /https:\/\/wa\.me\/558005900466/);
