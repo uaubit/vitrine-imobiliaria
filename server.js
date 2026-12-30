@@ -1,4 +1,4 @@
-// Portal Grupo Reis Imobiliário — Node.js sem dependências.
+// Portal Rei do Imóvel — Node.js sem dependências.
 // Site público + painel admin + cadastro de visitantes/anunciantes.
 // Persistência JSON em data/db.json. Rodar: node server.js (PORT, padrão 8080)
 const http = require("http");
@@ -25,9 +25,9 @@ const UPLOADS = process.env.UPLOADS_DIR ? path.resolve(process.env.UPLOADS_DIR) 
 
 // ---------- banco ----------
 const TEMPLATES_PADRAO = [
-  { id: "cadastro", nome: "Cadastro realizado", ativo: true, assunto: "Bem-vindo(a) ao Portal Grupo Reis, {{nome}}", corpo: "Olá, {{nome}}! Seu cadastro no Portal Grupo Reis Imobiliário foi realizado com sucesso. Agora você vê fotos, descrição completa e vídeo dos imóveis. Grupo Reis Imobiliário — WhatsApp 0800 590 0466." },
-  { id: "senha", nome: "Senha alterada", ativo: true, assunto: "Sua senha foi alterada — Portal Grupo Reis", corpo: "Olá, {{nome}}. A senha da sua conta no Portal Grupo Reis foi alterada. Se não foi você, fale conosco no WhatsApp 0800 590 0466." },
-  { id: "recuperar-senha", nome: "Recuperar senha", ativo: true, assunto: "Redefina sua senha — Portal Grupo Reis", corpo: "Olá, {{nome}}. Recebemos um pedido para redefinir a senha da sua conta no Portal Grupo Reis.\n\nClique no link abaixo e escolha uma nova senha (válido por {{validade}} e de uso único):\n{{link}}\n\nSe não foi você que pediu, ignore este e-mail: sua senha continua a mesma. Grupo Reis Imobiliário — WhatsApp 0800 590 0466." },
+  { id: "cadastro", nome: "Cadastro realizado", ativo: true, assunto: "Bem-vindo(a) ao Portal Rei do Imóvel, {{nome}}", corpo: "Olá, {{nome}}! Seu cadastro no Portal Rei do Imóvel foi realizado com sucesso. Agora você vê fotos, descrição completa e vídeo dos imóveis." },
+  { id: "senha", nome: "Senha alterada", ativo: true, assunto: "Sua senha foi alterada — Portal Rei do Imóvel", corpo: "Olá, {{nome}}. A senha da sua conta no Portal Rei do Imóvel foi alterada. Se não foi você, fale conosco no WhatsApp 0800 590 0466." },
+  { id: "recuperar-senha", nome: "Recuperar senha", ativo: true, assunto: "Redefina sua senha — Portal Rei do Imóvel", corpo: "Olá, {{nome}}. Recebemos um pedido para redefinir a senha da sua conta no Portal Rei do Imóvel.\n\nClique no link abaixo e escolha uma nova senha (válido por {{validade}} e de uso único):\n{{link}}\n\nSe não foi você que pediu, ignore este e-mail: sua senha continua a mesma." },
   { id: "novo-imovel", nome: "Novo imóvel", ativo: true, assunto: "Novo imóvel no portal: {{imovel_titulo}}", corpo: "Olá, {{nome}}! Novo imóvel publicado: {{imovel_titulo}} ({{imovel_bairro}}, {{imovel_cidade}}) por {{imovel_preco}}. Veja no portal ou chame no WhatsApp 0800 590 0466." },
   { id: "novo-aluguel", nome: "Novo imóvel para alugar", ativo: true, assunto: "Para alugar: {{imovel_titulo}}", corpo: "Olá, {{nome}}! Novo imóvel para alugar: {{imovel_titulo}} ({{imovel_bairro}}, {{imovel_cidade}}) por {{imovel_preco}}/mês. Sem fiador; condições de garantia apresentadas no atendimento." },
   { id: "imovel-venda", nome: "Imóvel à venda", ativo: true, assunto: "À venda: {{imovel_titulo}}", corpo: "Olá, {{nome}}! Imóvel à venda: {{imovel_titulo}} ({{imovel_bairro}}, {{imovel_cidade}}) por {{imovel_preco}}." },
@@ -79,6 +79,12 @@ function loadDB() {
     { id: "c3", foto: "assets/belo-horizonte.jpg", titulo: "Administração de aluguéis sem fiador", texto: "Sem fiador, com gestão completa e garantia definida em contrato.", link: "#/servicos", ordem: 3, visivel: true },
   ];
   db.emailTemplates ||= TEMPLATES_PADRAO;
+  // Marca atual do portal nos modelos já guardados (nome antigo sai dos e-mails).
+  for (const t of db.emailTemplates) {
+    t.assunto = String(t.assunto || "").replace(/Portal Grupo Reis( Imobiliário)?/g, "Portal Rei do Imóvel");
+    t.corpo = String(t.corpo || "").replace(/Portal Grupo Reis( Imobiliário)?/g, "Portal Rei do Imóvel")
+      .replace(/\s*Grupo Reis Imobiliário — WhatsApp 0800 590 0466\.?/g, "");
+  }
   db.emailOutbox ||= [];
   for (const i of db.imoveis) {
     i.fotos ||= i.foto ? [i.foto] : [];
@@ -209,6 +215,67 @@ function enfileirarEmail(templateId, vars, imovelId = null) {
   agendarEnvioEmails();
 }
 
+// ---------- identidade visual dos e-mails automáticos ----------
+// Todos os e-mails da fila saem com o mesmo molde: cabeçalho preto/dourado
+// "PORTAL REI DO IMÓVEL", corpo legível e rodapé bem visível com nome do
+// portal, e-mail de atendimento e WhatsApp. HTML de tabelas + CSS inline
+// (Gmail/Outlook) e versão em texto puro com o mesmo rodapé.
+const escaparHtmlEmail = (s) => String(s ?? "").replace(/[&<>"']/g,
+  (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const urlPortal = () => (process.env.SITE_URL || "https://portalreidoimovel.com.br").replace(/\/$/, "");
+function rodapeEmailTexto() {
+  const atendimento = db.config.email || "atendimento@gruporeisimobiliario.com.br";
+  const whats = db.config.whatsappExibicao || "0800 590 0466";
+  return `\n\n—\nPORTAL REI DO IMÓVEL\nAtendimento: ${atendimento}\nWhatsApp: ${whats}\n${urlPortal()}`;
+}
+function emailTexto(item) {
+  const corpo = String(item.corpo || "").trim();
+  return corpo.includes("PORTAL REI DO IMÓVEL") ? corpo : corpo + rodapeEmailTexto();
+}
+function emailHtml(item) {
+  const atendimento = db.config.email || "atendimento@gruporeisimobiliario.com.br";
+  const whatsNumero = String(db.config.whatsapp || "558005900466").replace(/\D/g, "");
+  const whats = db.config.whatsappExibicao || "0800 590 0466";
+  const rotuloBotao = item.template === "recuperar-senha" ? "Redefinir minha senha" : "Abrir no portal";
+  const paragrafos = String(item.corpo || "").trim().split(/\n{2,}/).map((bloco) => {
+    const linhas = bloco.split("\n").map((linha) => linha.trim()).filter(Boolean);
+    return linhas.map((linha) => {
+      if (/^https?:\/\/\S+$/.test(linha)) {
+        const url = escaparHtmlEmail(linha);
+        return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:22px auto 10px;"><tr><td align="center" bgcolor="#c9a227" style="border-radius:8px;"><a href="${url}" target="_blank" style="display:inline-block;padding:14px 30px;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;color:#111111;text-decoration:none;">${rotuloBotao}</a></td></tr></table>`
+          + `<p style="margin:0 0 18px;text-align:center;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;color:#777777;word-break:break-all;">Se o botão não funcionar, copie e cole no navegador:<br><a href="${url}" target="_blank" style="color:#8a6d1a;">${url}</a></p>`;
+      }
+      const comLinks = escaparHtmlEmail(linha).replace(/(https?:\/\/[^\s<]+)/g,
+        '<a href="$1" target="_blank" style="color:#8a6d1a;font-weight:bold;">$1</a>');
+      return `<p style="margin:0 0 16px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.65;color:#222222;">${comLinks}</p>`;
+    }).join("");
+  }).join("");
+  return `<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escaparHtmlEmail(item.assunto)}</title></head>
+<body style="margin:0;padding:0;background-color:#f2efe9;">
+<div style="display:none;max-height:0;overflow:hidden;">${escaparHtmlEmail(item.assunto)} — Portal Rei do Imóvel</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f2efe9;padding:24px 12px;"><tr><td align="center">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background-color:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e3dcc8;">
+<tr><td align="center" bgcolor="#0d0d0d" style="background-color:#0d0d0d;padding:30px 24px 24px;border-bottom:4px solid #c9a227;">
+<div style="font-family:Georgia,'Times New Roman',serif;font-size:34px;line-height:1.1;letter-spacing:3px;color:#d8b84a;font-weight:bold;">PORTAL REI</div>
+<div style="font-family:Arial,Helvetica,sans-serif;font-size:17px;line-height:1.3;letter-spacing:7px;color:#f5e6b8;margin-top:4px;">DO IMÓVEL</div>
+<div style="font-family:Arial,Helvetica,sans-serif;font-size:12px;letter-spacing:2px;color:#bdbdbd;margin-top:10px;">BELO HORIZONTE E REGIÃO</div>
+</td></tr>
+<tr><td style="padding:32px 34px 10px;">${paragrafos}</td></tr>
+<tr><td align="center" bgcolor="#0d0d0d" style="background-color:#0d0d0d;padding:28px 24px;border-top:4px solid #c9a227;">
+<div style="font-family:Georgia,'Times New Roman',serif;font-size:24px;letter-spacing:2px;color:#d8b84a;font-weight:bold;">Portal Rei do Imóvel</div>
+<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.9;color:#f2f2f2;margin-top:12px;">
+Atendimento: <a href="mailto:${escaparHtmlEmail(atendimento)}" style="color:#f5e6b8;font-weight:bold;text-decoration:none;">${escaparHtmlEmail(atendimento)}</a><br>
+WhatsApp: <a href="https://wa.me/${whatsNumero}" target="_blank" style="color:#f5e6b8;font-weight:bold;text-decoration:none;">${escaparHtmlEmail(whats)}</a><br>
+<a href="${urlPortal()}" target="_blank" style="color:#f5e6b8;font-weight:bold;text-decoration:none;">portalreidoimovel.com.br</a>
+</div>
+<div style="font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:1.6;color:#9a9a9a;margin-top:14px;">Você recebeu este e-mail automático do Portal Rei do Imóvel.</div>
+</td></tr>
+</table>
+</td></tr></table>
+</body></html>`;
+}
+
 // ---------- envio real de e-mails (Resend) ----------
 // Pronto para ligar: basta RESEND_API_KEY no .env do servidor (chave nunca em
 // código). Sem chave, os e-mails ficam na fila (outbox) como antes.
@@ -243,7 +310,8 @@ async function processarOutbox() {
               to: [item.para],
               reply_to: db.config.emailResponderPara || "contato@portalreidoimovel.com.br",
               subject: item.assunto,
-              text: item.corpo,
+              text: emailTexto(item),
+              html: emailHtml(item),
             }),
             signal: controle.signal,
           });
@@ -457,7 +525,7 @@ async function criarCobrancaAsaas(pagamento, usuario, imovel) {
     billingType: "PIX",
     value: Number(pagamento.valor),
     dueDate: vencimento,
-    description: `Taxa de publicação de anúncio ${imovel.id} — Portal Grupo Reis Imobiliário`,
+    description: `Taxa de publicação de anúncio ${imovel.id} — Portal Rei do Imóvel`,
     externalReference: pagamento.id,
   } });
   const qr = await asaasFetch(`/payments/${encodeURIComponent(cobranca.id)}/pixQrCode`);
@@ -1362,6 +1430,6 @@ const server = http.createServer(async (req, res) => {
 // Em produção escuta só no localhost (Nginx faz o proxy); HOST=0.0.0.0 libera.
 const HOST = process.env.HOST || (PRODUCAO ? "127.0.0.1" : undefined);
 server.listen(PORT, HOST, () => {
-  console.log(`Portal Grupo Reis em http://localhost:${PORT} | admin em /admin`);
+  console.log(`Portal Rei do Imóvel em http://localhost:${PORT} | admin em /admin`);
   if (!db.admin) console.log("Admin não configurado: defina INSTALL_TOKEN e crie o acesso em /admin.");
 });

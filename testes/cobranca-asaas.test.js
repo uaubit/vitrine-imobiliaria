@@ -61,7 +61,7 @@ function subirPortal(envExtra) {
     let saida = "";
     proc.stdout.on("data", (c) => {
       saida += c;
-      if (saida.includes("Portal Grupo Reis")) resolve({ proc, base: `http://127.0.0.1:${porta}`, dataDir });
+      if (saida.includes("Portal Rei do Imóvel")) resolve({ proc, base: `http://127.0.0.1:${porta}`, dataDir });
     });
     proc.stderr.on("data", (c) => (saida += c));
     proc.on("exit", () => reject(new Error("portal encerrou: " + saida)));
