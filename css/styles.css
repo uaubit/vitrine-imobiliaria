@@ -204,3 +204,7 @@ html[data-theme="claro"] .card,html[data-theme="claro"] .servico,html[data-theme
 .visita-capa{min-height:300px;border-radius:var(--raio);border:1px solid var(--linha);background-size:cover;background-position:center;display:flex;align-items:center;justify-content:center;margin:18px 0}
 .visita-casa{scroll-margin-top:96px}
 @media(max-width:640px){.visita-capa{min-height:210px}}
+
+/* ---------- favoritos / compartilhar ---------- */
+.btn-remover-fav{margin:-8px 18px 18px;color:#ff5a6e;border-color:#ff5a6e}
+.btn-remover-fav:hover{background:rgba(255,90,110,.12)}

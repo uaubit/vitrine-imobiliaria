@@ -29,7 +29,18 @@ site público + painel administrativo, em Node.js **sem dependências externas**
   simulado): liga só com `ASAAS_API_KEY`/`ASAAS_WEBHOOK_TOKEN` no `.env` do
   servidor — passo a passo em `deploy/ATIVACAO-ASAAS.md`. Sem chave, modo seguro:
   Pix manual do painel ou direto para a moderação, sem cobrar
-- Cadastro/login de clientes, corretores e imobiliárias; favoritos
+- Cadastro/login de clientes, corretores e imobiliárias, com **"Esqueci minha
+  senha"** (link de uso único por e-mail, válido por 1 hora, resposta neutra
+  que não revela se o e-mail tem cadastro; token guardado só como hash)
+- **Página de favoritos** (`#/favoritos`, no menu com contador): imóveis do
+  coração listados com remover e estado vazio; salvos no navegador
+- **Compartilhamento bonito**: link limpo `/imovel/<código>` com
+  `og:title`/`og:description`/`og:image` do imóvel (foto principal; sem foto
+  ou foto atrás da parede de cadastro usa a imagem padrão) e botão
+  "Compartilhar no WhatsApp" + copiar link na página do imóvel
+- **Envio real de e-mails pronto p/ ligar**: fila/outbox envia pelo Resend
+  assim que `RESEND_API_KEY` existir no `.env` do servidor (sem chave, fica
+  na fila do painel; token de recuperação nunca aparece no painel)
 - Serviços (administração de aluguéis sem fiador, com as condições de garantia
   apresentadas no atendimento e definidas em contrato; venda, aluguel, portal
   para anunciantes, gestão para imobiliárias)
@@ -170,8 +181,9 @@ Rollback: `git checkout <commit-anterior> && pm2 restart portal-grupo-reis`
   quando houver muitos anunciantes/pagamentos, migrar o JSON para SQLite/PostgreSQL.
 - **Monitoramento**: `GET /api/health` para checagem de queda; logs do PM2 com rotação
   (`pm2 install pm2-logrotate`).
-- **E-mails**: conectar a plataforma escolhida (Resend) e a chave só no `.env` do
-  servidor para esvaziar a fila de envio.
+- **E-mails**: definir `RESEND_API_KEY` só no `.env` do servidor (domínio
+  remetente autenticado no Resend) para a fila enviar sozinha, incluindo o
+  link de recuperação de senha.
 
 ## Estrutura
 

@@ -26,6 +26,7 @@ const UPLOADS = process.env.UPLOADS_DIR ? path.resolve(process.env.UPLOADS_DIR) 
 const TEMPLATES_PADRAO = [
   { id: "cadastro", nome: "Cadastro realizado", ativo: true, assunto: "Bem-vindo(a) ao Portal Grupo Reis, {{nome}}", corpo: "Olá, {{nome}}! Seu cadastro no Portal Grupo Reis Imobiliário foi realizado com sucesso. Agora você vê fotos, descrição completa e vídeo dos imóveis. Grupo Reis Imobiliário — WhatsApp 0800 590 0466." },
   { id: "senha", nome: "Senha alterada", ativo: true, assunto: "Sua senha foi alterada — Portal Grupo Reis", corpo: "Olá, {{nome}}. A senha da sua conta no Portal Grupo Reis foi alterada. Se não foi você, fale conosco no WhatsApp 0800 590 0466." },
+  { id: "recuperar-senha", nome: "Recuperar senha", ativo: true, assunto: "Redefina sua senha — Portal Grupo Reis", corpo: "Olá, {{nome}}. Recebemos um pedido para redefinir a senha da sua conta no Portal Grupo Reis.\n\nClique no link abaixo e escolha uma nova senha (válido por {{validade}} e de uso único):\n{{link}}\n\nSe não foi você que pediu, ignore este e-mail: sua senha continua a mesma. Grupo Reis Imobiliário — WhatsApp 0800 590 0466." },
   { id: "novo-imovel", nome: "Novo imóvel", ativo: true, assunto: "Novo imóvel no portal: {{imovel_titulo}}", corpo: "Olá, {{nome}}! Novo imóvel publicado: {{imovel_titulo}} ({{imovel_bairro}}, {{imovel_cidade}}) por {{imovel_preco}}. Veja no portal ou chame no WhatsApp 0800 590 0466." },
   { id: "novo-aluguel", nome: "Novo imóvel para alugar", ativo: true, assunto: "Para alugar: {{imovel_titulo}}", corpo: "Olá, {{nome}}! Novo imóvel para alugar: {{imovel_titulo}} ({{imovel_bairro}}, {{imovel_cidade}}) por {{imovel_preco}}/mês. Sem fiador; condições de garantia apresentadas no atendimento." },
   { id: "imovel-venda", nome: "Imóvel à venda", ativo: true, assunto: "À venda: {{imovel_titulo}}", corpo: "Olá, {{nome}}! Imóvel à venda: {{imovel_titulo}} ({{imovel_bairro}}, {{imovel_cidade}}) por {{imovel_preco}}." },
@@ -70,6 +71,7 @@ function loadDB() {
   db.config = { ...CONFIG_PADRAO, ...(db.config || {}) };
   db.leads ||= []; db.usuarios ||= []; db.pagamentos ||= []; db.administradores ||= [];
   db.webhooksProcessados ||= []; // ids de eventos Asaas já tratados (idempotência)
+  db.recuperacoesSenha ||= []; // tokens de recuperação (só o hash, uso único)
   db.carrossel ||= [
     { id: "c1", foto: "assets/hero-casa.jpg", titulo: "Seu próximo imóvel em Belo Horizonte e região", texto: "Casas, apartamentos, lotes e lojas para comprar ou alugar.", link: "#/imoveis", ordem: 1, visivel: true },
     { id: "c2", foto: "assets/demo-casa-piscina.jpg", titulo: "Anuncie seu imóvel no portal", texto: "Corretores e imobiliárias publicam por R$ 9,90 por anúncio.", link: "#/anuncie", ordem: 2, visivel: true },
@@ -192,7 +194,9 @@ const numero = (v) => { const n = Number(v); return Number.isFinite(n) && n >= 0
 const idNovo = (p) => p + Date.now().toString(36).toUpperCase() + crypto.randomBytes(2).toString("hex").toUpperCase();
 
 function enfileirarEmail(templateId, vars, imovelId = null) {
-  const t = db.emailTemplates.find((x) => x.id === templateId);
+  // Banco antigo pode não ter template novo (ex.: recuperar-senha): usa o padrão.
+  const t = db.emailTemplates.find((x) => x.id === templateId) ||
+    TEMPLATES_PADRAO.find((x) => x.id === templateId);
   if (!t || !t.ativo || !vars.email) return;
   const preencher = (s) => String(s || "").replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? "");
   db.emailOutbox.unshift({
@@ -201,7 +205,68 @@ function enfileirarEmail(templateId, vars, imovelId = null) {
     status: "aguardando_envio", plataforma: db.config.emailPlataforma, imovelId,
     criadoEm: new Date().toISOString(),
   });
+  agendarEnvioEmails();
 }
+
+// ---------- envio real de e-mails (Resend) ----------
+// Pronto para ligar: basta RESEND_API_KEY no .env do servidor (chave nunca em
+// código). Sem chave, os e-mails ficam na fila (outbox) como antes.
+// RESEND_API_URL sobrescreve a base (testes). Remetente/responder-para vêm da
+// configuração do painel (e-mail transacional com domínio autenticado).
+const RESEND_API_KEY = process.env.RESEND_API_KEY || "";
+const RESEND_BASE = (process.env.RESEND_API_URL || "https://api.resend.com").replace(/\/$/, "");
+let enviandoEmails = false;
+function agendarEnvioEmails() {
+  if (!RESEND_API_KEY || enviandoEmails) return;
+  setImmediate(() => processarOutbox().catch((e) => console.error("outbox:", e.message)));
+}
+async function processarOutbox() {
+  if (!RESEND_API_KEY || enviandoEmails) return;
+  enviandoEmails = true;
+  try {
+    // Repete enquanto houver item novo enfileirado durante o envio.
+    while (db.emailOutbox.some((e) => e.status === "aguardando_envio" && (e.tentativas || 0) < 3)) {
+    for (const item of [...db.emailOutbox].reverse()) {
+      if (item.status !== "aguardando_envio" || (item.tentativas || 0) >= 3) continue;
+      item.tentativas = (item.tentativas || 0) + 1;
+      try {
+        const controle = new AbortController();
+        const timer = setTimeout(() => controle.abort(), 15000);
+        let r;
+        try {
+          r = await fetch(RESEND_BASE + "/emails", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: "Bearer " + RESEND_API_KEY },
+            body: JSON.stringify({
+              from: `Grupo Reis Imobiliário <${db.config.emailRemetente || db.config.email}>`,
+              to: [item.para],
+              reply_to: db.config.emailResponderPara || db.config.email,
+              subject: item.assunto,
+              text: item.corpo,
+            }),
+            signal: controle.signal,
+          });
+        } finally { clearTimeout(timer); }
+        const dados = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(dados?.message || `Resend respondeu ${r.status}.`);
+        item.status = "enviado";
+        item.enviadoEm = new Date().toISOString();
+        item.plataformaId = dados.id || "";
+        delete item.erroEnvio;
+        // Link de recuperação é segredo: depois de enviado, não fica na fila.
+        if (item.template === "recuperar-senha")
+          item.corpo = item.corpo.replace(/token=[A-Za-z0-9_-]+/g, "token=•••");
+      } catch (e) {
+        item.erroEnvio = e.message;
+        if (item.tentativas >= 3) item.status = "erro_envio";
+      }
+      saveDB(db);
+    }
+    }
+  } finally { enviandoEmails = false; }
+}
+// Reprocessa a fila de tempos em tempos (ex.: chave ligada depois do boot).
+setInterval(agendarEnvioEmails, 60e3).unref();
 const varsImovel = (i, u = {}) => ({
   nome: u.nome || "", email: u.email || "", imovel_titulo: i.titulo, imovel_bairro: i.bairro,
   imovel_cidade: i.cidade, imovel_preco: "R$ " + Number(i.preco || 0).toLocaleString("pt-BR"),
@@ -439,6 +504,19 @@ function expirarPagamentosVencidos() {
   if (mudou) saveDB(db);
 }
 
+// ---------- recuperação de senha (visitante/anunciante) ----------
+// Token aleatório de uso único; no banco fica só o hash (SHA-256). Validade
+// padrão de 60 min (RECUPERACAO_SENHA_MINUTOS no .env ajusta; testes usam 0).
+const RECUPERACAO_MINUTOS = Number(process.env.RECUPERACAO_SENHA_MINUTOS ?? 60);
+const hashTokenRecuperacao = (token) => crypto.createHash("sha256").update(String(token)).digest("hex");
+function limparRecuperacoes() {
+  const agora = Date.now();
+  db.recuperacoesSenha = db.recuperacoesSenha.filter((r) =>
+    !r.usadoEm && Date.parse(r.expiraEm) > agora - 24 * 3600e3);
+}
+const urlDoSite = (req) =>
+  (process.env.SITE_URL || `http://${req.headers.host || "localhost:" + PORT}`).replace(/\/$/, "");
+
 const tokenInstalacaoOk = (informado) => {
   const esperado = process.env.INSTALL_TOKEN || "";
   const dado = String(informado || "");
@@ -461,6 +539,66 @@ function tipoImagemReal(buf) {
   if (buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "png";
   if (buf.length > 12 && buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP") return "webp";
   return null;
+}
+
+// ---------- compartilhamento (Open Graph por imóvel) ----------
+// O link compartilhado é /imovel/<código> (sem #): o servidor entrega o
+// index.html já com og:title/og:description/og:image daquele imóvel, para o
+// WhatsApp/redes mostrarem foto e resumo bonitos. Sem foto (ou foto atrás da
+// parede de cadastro), usa a imagem padrão do portal.
+const FOTO_PADRAO_OG = "assets/hero-casa.jpg";
+const escaparHtml = (v) => String(v ?? "").replace(/[&<>"']/g,
+  (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function urlAbsoluta(req, caminho) {
+  if (/^https?:\/\//i.test(caminho)) return caminho;
+  const limpo = String(caminho || "").replace(/^\//, "");
+  if (process.env.SITE_URL) return process.env.SITE_URL.replace(/\/$/, "") + "/" + limpo;
+  const proto = process.env.TRUST_PROXY === "1" && req.headers["x-forwarded-proto"]
+    ? String(req.headers["x-forwarded-proto"]).split(",")[0].trim() : "http";
+  return `${proto}://${req.headers.host || "localhost:" + PORT}/${limpo}`;
+}
+const precoTexto = (i) => Number(i.preco) > 0
+  ? "R$ " + Number(i.preco).toLocaleString("pt-BR") + (i.finalidade === "aluguel" ? "/mês" : "")
+  : "Sob consulta";
+function metaCompartilhamento(req, imovel) {
+  if (!imovel) return {
+    titulo: "Grupo Reis Imobiliário — Imóveis em Belo Horizonte e região",
+    descricao: "Imóveis para comprar e alugar em Belo Horizonte e região.",
+    imagem: urlAbsoluta(req, FOTO_PADRAO_OG),
+    url: urlAbsoluta(req, ""),
+  };
+  const fotoPublica = imovel.paredeCadastro && Number(imovel.fotosLivres ?? 2) < 1
+    ? "" : (imovel.fotos?.[0] || imovel.foto || "");
+  const resumo = String(imovel.descricao || "").replace(/\s+/g, " ").trim().slice(0, 140);
+  return {
+    titulo: `${imovel.titulo} — ${imovel.bairro}, ${imovel.cidade} | Grupo Reis Imobiliário`,
+    descricao: `${imovel.finalidade === "aluguel" ? "Para alugar" : "À venda"} · ${precoTexto(imovel)} · ${imovel.bairro}, ${imovel.cidade}.${resumo ? " " + resumo : ""}`.slice(0, 200),
+    imagem: urlAbsoluta(req, fotoPublica || FOTO_PADRAO_OG),
+    url: urlAbsoluta(req, "imovel/" + encodeURIComponent(imovel.id)),
+  };
+}
+function servirIndex(req, res, meta, status = 200) {
+  fs.readFile(path.join(ROOT, "index.html"), "utf8", (err, html) => {
+    if (err) { cabecalhosSeguranca(res); res.writeHead(500); return res.end("Erro interno"); }
+    const tags = [
+      `<meta property="og:title" content="${escaparHtml(meta.titulo)}">`,
+      `<meta property="og:description" content="${escaparHtml(meta.descricao)}">`,
+      `<meta property="og:image" content="${escaparHtml(meta.imagem)}">`,
+      `<meta property="og:url" content="${escaparHtml(meta.url)}">`,
+      `<meta name="twitter:card" content="summary_large_image">`,
+      `<meta name="twitter:title" content="${escaparHtml(meta.titulo)}">`,
+      `<meta name="twitter:description" content="${escaparHtml(meta.descricao)}">`,
+      `<meta name="twitter:image" content="${escaparHtml(meta.imagem)}">`,
+    ].join("\n");
+    const pagina = html
+      .replace(/<title>[^<]*<\/title>/, `<title>${escaparHtml(meta.titulo)}</title>`)
+      .replace(/<meta name="description" content="[^"]*">/,
+        `<meta name="description" content="${escaparHtml(meta.descricao)}">`)
+      .replace(/<meta property="og:title" content="[^"]*">\s*<meta property="og:description" content="[^"]*">/, tags);
+    cabecalhosSeguranca(res);
+    res.writeHead(status, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" });
+    res.end(pagina);
+  });
 }
 
 // ---------- rotas ----------
@@ -583,6 +721,58 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: true }, { "Set-Cookie": "gr_sessao=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0" });
     }
     if (rota === "/api/eu" && metodo === "GET") return json(res, 200, { usuario: usuarioPublico(usuarioLogado), admin: ehAdmin });
+
+    // Esqueci minha senha: resposta sempre neutra (não revela se o e-mail
+    // tem cadastro). Com cadastro ativo, envia link de uso único por e-mail.
+    if (rota === "/api/recuperar-senha" && metodo === "POST") {
+      if (!rateLimit(req, "recuperar-senha", 5, 3600e3))
+        return json(res, 429, { erro: "Muitos pedidos. Aguarde um pouco e tente novamente." });
+      const b = await lerJSON(req).catch(() => ({}));
+      const email = limparTexto(b.email, 120).toLowerCase();
+      const respostaNeutra = { ok: true, mensagem: "Se esse e-mail tiver cadastro no portal, enviamos um link para redefinir a senha. Confira sua caixa de entrada (e o spam)." };
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json(res, 200, respostaNeutra);
+      if (!rateLimit(req, "recuperar-senha-email:" + email, 3, 3600e3))
+        return json(res, 200, respostaNeutra); // mesmo silêncio p/ não vazar existência
+      const u = db.usuarios.find((x) => x.email === email && x.ativo);
+      if (u) {
+        limparRecuperacoes();
+        // Pedido novo invalida os links anteriores ainda não usados.
+        for (const r of db.recuperacoesSenha) if (r.usuarioId === u.id && !r.usadoEm) r.usadoEm = new Date().toISOString();
+        const token = crypto.randomBytes(32).toString("hex");
+        db.recuperacoesSenha.push({
+          id: idNovo("RS-"), usuarioId: u.id, tokenHash: hashTokenRecuperacao(token),
+          expiraEm: new Date(Date.now() + RECUPERACAO_MINUTOS * 60e3).toISOString(),
+          usadoEm: null, criadoEm: new Date().toISOString(),
+        });
+        enfileirarEmail("recuperar-senha", {
+          nome: u.nome, email: u.email,
+          link: `${urlDoSite(req)}/#/redefinir-senha?token=${token}`,
+          validade: RECUPERACAO_MINUTOS >= 60 ? Math.round(RECUPERACAO_MINUTOS / 60) + " hora(s)" : RECUPERACAO_MINUTOS + " minutos",
+        });
+        saveDB(db);
+      }
+      return json(res, 200, respostaNeutra);
+    }
+    if (rota === "/api/redefinir-senha" && metodo === "POST") {
+      if (!rateLimit(req, "redefinir-senha", 10, 15 * 60e3))
+        return json(res, 429, { erro: "Muitas tentativas. Aguarde alguns minutos." });
+      const b = await lerJSON(req).catch(() => ({}));
+      if (String(b.senha || "").length < 8)
+        return json(res, 400, { erro: "A nova senha precisa ter pelo menos 8 caracteres." });
+      const registro = db.recuperacoesSenha.find((r) => r.tokenHash === hashTokenRecuperacao(b.token || ""));
+      if (!registro || registro.usadoEm || Date.parse(registro.expiraEm) <= Date.now())
+        return json(res, 400, { erro: "Link inválido, expirado ou já utilizado. Peça um novo em “Esqueci minha senha”." });
+      const u = db.usuarios.find((x) => x.id === registro.usuarioId && x.ativo);
+      if (!u) return json(res, 400, { erro: "Link inválido, expirado ou já utilizado. Peça um novo em “Esqueci minha senha”." });
+      registro.usadoEm = new Date().toISOString();
+      for (const r of db.recuperacoesSenha) if (r.usuarioId === u.id && !r.usadoEm) r.usadoEm = registro.usadoEm;
+      Object.assign(u, novoHash(String(b.senha)));
+      enfileirarEmail("senha", { nome: u.nome, email: u.email });
+      saveDB(db);
+      // Senha trocada encerra as sessões abertas dessa conta.
+      for (const [tokenSessao, s] of sessoes) if (s.tipo === "usuario" && s.id === u.id) sessoes.delete(tokenSessao);
+      return json(res, 200, { ok: true, mensagem: "Senha redefinida. Agora é só entrar com a nova senha." });
+    }
 
     // ===== anunciante (corretor/imobiliária) =====
     if (rota.startsWith("/api/anunciante/")) {
@@ -945,7 +1135,12 @@ const server = http.createServer(async (req, res) => {
         if (b.ativo !== undefined) t.ativo = !!b.ativo;
         saveDB(db); return json(res, 200, t);
       }
-      if (rota === "/api/admin/emails/outbox" && metodo === "GET") return json(res, 200, db.emailOutbox.slice(0, 200));
+      if (rota === "/api/admin/emails/outbox" && metodo === "GET")
+        // O link de recuperação é segredo do usuário: no painel vai mascarado.
+        return json(res, 200, db.emailOutbox.slice(0, 200).map((e) =>
+          e.template === "recuperar-senha"
+            ? { ...e, corpo: String(e.corpo || "").replace(/token=[A-Za-z0-9_-]+/g, "token=•••") }
+            : e));
       // leads
       if (rota === "/api/admin/leads" && metodo === "GET") return json(res, 200, db.leads);
       const mLead = rota.match(/^\/api\/admin\/leads\/(.+)$/);
@@ -1015,14 +1210,21 @@ const server = http.createServer(async (req, res) => {
     }
     if (rota === "/sitemap.xml" && metodo === "GET") {
       const base = process.env.SITE_URL || "";
-      const urls = ["/", ...db.imoveis.filter((i) => i.status === "ativo").map((i) => "/#/imovel/" + encodeURIComponent(i.id))];
+      const urls = ["/", ...db.imoveis.filter((i) => i.status === "ativo").map((i) => "/imovel/" + encodeURIComponent(i.id))];
       cabecalhosSeguranca(res); res.writeHead(200, { "Content-Type": "application/xml" });
       return res.end(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${base}${u}</loc></url>`).join("")}</urlset>`);
     }
 
     // ===== estáticos (lista branca) =====
     if (metodo !== "GET") { cabecalhosSeguranca(res); res.writeHead(405); return res.end("Método não permitido"); }
-    if (rota === "/") return servirArquivo(req, res, path.join(ROOT, "index.html"));
+    if (rota === "/") return servirIndex(req, res, metaCompartilhamento(req, null));
+    const mPaginaImovel = rota.match(/^\/imovel\/(.+)$/);
+    if (mPaginaImovel) {
+      const i = db.imoveis.find((x) => x.id === decodeURIComponent(mPaginaImovel[1]) &&
+        ["ativo", "vendido", "alugado"].includes(x.status));
+      // Não encontrado: entrega o portal (a tela avisa) com status 404.
+      return servirIndex(req, res, metaCompartilhamento(req, i || null), i ? 200 : 404);
+    }
     if (rota === "/admin") return servirArquivo(req, res, path.join(ROOT, "admin.html"));
     const permitido = /^\/(css|js|assets)\/[A-Za-z0-9._-]+$/.test(rota) ||
       /^\/uploads\/[A-Za-z0-9._-]+\.(jpg|jpeg|png|webp)$/i.test(rota);

@@ -16,6 +16,13 @@ const ROTULO_TIPO = { casa: "Casa", apartamento: "Apartamento", lote: "Lote", lo
 const fotoDe = (i) => (i.fotos && i.fotos[0]) || i.foto || "assets/hero-casa.jpg";
 const semAcento = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 const buscaCombina = (texto, q) => semAcento(q).split(/\s+/).filter(Boolean).every((palavra) => semAcento(texto).includes(palavra));
+const precoTexto = (i) => Number(i.preco) > 0
+  ? Number(i.preco).toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 }) + (i.finalidade === "aluguel" ? "/mês" : "")
+  : "Sob consulta";
+function atualizarContadorFavoritos() {
+  const link = document.getElementById("linkFavoritos");
+  if (link) link.textContent = "♥ Favoritos" + (favoritos.size ? ` (${favoritos.size})` : "");
+}
 const youtubeId = (u) => (String(u || "").match(/(?:youtube\.com\/(?:watch\?[^#]*\bv=|shorts\/|live\/|embed\/|v\/)|youtu\.be\/)([\w-]{6,20})/) || [])[1] || "";
 
 document.getElementById("menuBtn").addEventListener("click", () => document.getElementById("menu").classList.toggle("aberto"));
@@ -44,9 +51,10 @@ async function recarregar() {
   const link = document.getElementById("linkEntrar");
   link.textContent = EU ? "Olá, " + EU.nome.split(" ")[0] + " (sair)" : "Entrar / Cadastrar";
   link.href = EU ? "#/sair" : "#/entrar";
+  atualizarContadorFavoritos();
 }
 
-function cardImovel(i) {
+function cardImovel(i, opcoes = {}) {
   const selo = i.exemplo ? "Imóvel de exemplo" : i.status === "vendido" ? "Vendido" : i.status === "alugado" ? "Alugado" : i.finalidade === "venda" ? "À venda" : "Para alugar";
   const detalhes = [i.quartos ? `🛏️ ${esc(i.quartos)} quartos` : "", i.banheiros ? `🚿 ${esc(i.banheiros)} banh.` : "", i.vagas ? `🚗 ${esc(i.vagas)} vagas` : "", i.area ? `📐 ${esc(i.area)} m²` : ""].filter(Boolean).join("");
   return `<article class="card">
@@ -57,15 +65,47 @@ function cardImovel(i) {
       <a class="card-titulo" href="#/imovel/${encodeURIComponent(i.id)}">${esc(i.titulo)}</a>
       <div class="card-local">📍 ${esc(i.bairro)} · ${esc(i.cidade)} — ${ROTULO_TIPO[i.tipo] || esc(i.tipo)} · Cód. ${esc(i.id)}</div>
       ${detalhes ? `<div class="card-detalhes">${detalhes}</div>` : ""}</div>
-    <a class="btn btn-contorno" href="#/imovel/${encodeURIComponent(i.id)}">Ver detalhes</a></article>`;
+    <a class="btn btn-contorno" href="#/imovel/${encodeURIComponent(i.id)}">Ver detalhes</a>
+    ${opcoes.removerFavorito ? `<button class="btn btn-contorno btn-remover-fav" type="button" data-remover-fav="${esc(i.id)}">♥ Remover dos favoritos</button>` : ""}</article>`;
+}
+function salvarFavoritos() {
+  localStorage.setItem("gr_favoritos", JSON.stringify([...favoritos]));
+  atualizarContadorFavoritos();
 }
 function ligarFavoritos() {
   document.querySelectorAll("[data-fav]").forEach((b) => b.addEventListener("click", () => {
     favoritos.has(b.dataset.fav) ? favoritos.delete(b.dataset.fav) : favoritos.add(b.dataset.fav);
-    localStorage.setItem("gr_favoritos", JSON.stringify([...favoritos]));
+    salvarFavoritos();
     b.classList.toggle("ativo", favoritos.has(b.dataset.fav));
     b.textContent = favoritos.has(b.dataset.fav) ? "♥" : "♡";
+    if ((location.hash || "").startsWith("#/favoritos")) paginaFavoritos();
   }));
+  document.querySelectorAll("[data-remover-fav]").forEach((b) => b.addEventListener("click", () => {
+    favoritos.delete(b.dataset.removerFav);
+    salvarFavoritos();
+    paginaFavoritos();
+  }));
+}
+
+// Página de favoritos: imóveis salvos no coração, guardados neste navegador.
+function paginaFavoritos() {
+  // Limpa favoritos de imóveis que saíram da vitrine (vendido continua visível).
+  const existentes = new Set(IMOVEIS_ATUAIS.map((i) => i.id));
+  let limpou = false;
+  for (const id of [...favoritos]) if (!existentes.has(id)) { favoritos.delete(id); limpou = true; }
+  if (limpou) salvarFavoritos();
+  const lista = IMOVEIS_ATUAIS.filter((i) => favoritos.has(i.id));
+  app.innerHTML = `<section class="secao"><h2>Meus <em>favoritos</em></h2>
+    <p class="sub">Os imóveis que você marcou com ♥ ficam salvos neste aparelho, para comparar com calma depois.</p>
+    ${lista.length
+      ? `<p class="resultado-info">${lista.length} ${lista.length === 1 ? "imóvel favorito" : "imóveis favoritos"}</p>
+         <div class="grade">${lista.map((i) => cardImovel(i, { removerFavorito: true })).join("")}</div>`
+      : `<div class="vazio"><p style="font-size:2rem;margin-bottom:8px">♡</p>
+          <p><strong>Nenhum favorito ainda.</strong></p>
+          <p>Toque no coração de um imóvel para ele aparecer aqui.</p>
+          <p style="margin-top:18px"><a class="btn" href="#/imoveis">Ver imóveis</a></p></div>`}
+  </section>`;
+  ligarFavoritos();
 }
 const opcoesCidades = () => [...new Set(IMOVEIS_ATUAIS.map((i) => i.cidade))].sort();
 
@@ -242,6 +282,8 @@ async function paginaDetalhe(id, params) {
       <p style="color:var(--texto-suave)">${i.finalidade === "venda" ? "À venda" : "Para alugar"} · ${esc(i.bairro)}, ${esc(i.cidade)}</p>
       <a class="btn btn-verde" target="_blank" rel="noopener" href="${whatsLink(msg)}">💬 Tenho interesse — WhatsApp</a>
       <a class="btn btn-contorno" href="#/contato?imovel=${encodeURIComponent(i.id + " — " + i.titulo)}">Enviar mensagem pelo site</a>
+      <a class="btn btn-contorno" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Olha este imóvel no Portal Grupo Reis: ${i.titulo} — ${i.bairro}, ${i.cidade} · ${precoTexto(i)}\n${location.origin}/imovel/${encodeURIComponent(i.id)}`)}">↗ Compartilhar no WhatsApp</a>
+      <button class="btn btn-contorno" type="button" id="btnCopiarLink">Copiar link do imóvel</button>
       <p style="color:var(--texto-suave);font-size:.88rem;margin-top:16px">Seg a sex 8h–18h, sáb 8h–12h.<br>${esc(CONFIG.whatsappExibicao || "")} · ${esc(CONFIG.email || "")}</p>
     </aside></div>
     ${parecidos.length ? `<h2 style="margin-top:56px">Você também pode <em>gostar</em></h2><div class="grade" style="margin-top:24px">${parecidos.map(cardImovel).join("")}</div>` : ""}
@@ -261,6 +303,12 @@ async function paginaDetalhe(id, params) {
   if (btnVisita) btnVisita.addEventListener("click", () => {
     document.getElementById("visitaCapa").hidden = true;
     document.getElementById("visitaPlayer").innerHTML = `<div class="video-embed"><iframe src="https://www.youtube-nocookie.com/embed/${vidVisita}?autoplay=1" title="Visita virtual do imóvel" allowfullscreen allow="autoplay; encrypted-media"></iframe></div>`;
+  });
+  document.getElementById("btnCopiarLink").addEventListener("click", async (e) => {
+    try {
+      await navigator.clipboard.writeText(`${location.origin}/imovel/${encodeURIComponent(i.id)}`);
+      e.target.textContent = "Link copiado ✅";
+    } catch { e.target.textContent = `${location.origin}/imovel/${i.id}`; }
   });
   document.getElementById("btnVoltarImoveis").addEventListener("click", (e) => {
     if (!retornoVitrine) return; // sem origem conhecida, segue o link para a vitrine
@@ -356,7 +404,14 @@ function paginaEntrar() {
         <div class="campo"><label>E-mail</label><input name="email" type="email" required></div>
         <div class="campo"><label>Senha</label><input name="senha" type="password" required autocomplete="current-password"></div>
         <button class="btn btn-contorno" type="submit" style="width:100%">Entrar</button>
-        <p class="erro" id="loginErro"></p></form>
+        <p class="erro" id="loginErro"></p>
+        <p style="margin-top:14px"><a href="#" id="linkEsqueciSenha">Esqueci minha senha</a></p>
+        <div id="caixaRecuperar" style="display:none;margin-top:16px">
+          <div class="campo"><label>E-mail do cadastro</label><input id="emailRecuperar" type="email" placeholder="seu@email.com"></div>
+          <button class="btn btn-contorno" type="button" id="btnRecuperarSenha" style="width:100%">Enviar link p/ redefinir a senha</button>
+          <p id="recuperarOk" style="display:none;color:var(--verde);font-weight:700;margin-top:14px"></p>
+          <p class="erro" id="recuperarErro"></p>
+        </div></form>
     </div></section>`;
   const tipo = document.getElementById("tipoCadastro");
   tipo.addEventListener("change", () => document.getElementById("camposAnunciante").style.display = ["corretor", "imobiliaria"].includes(tipo.value) ? "block" : "none");
@@ -368,6 +423,24 @@ function paginaEntrar() {
       location.hash = retorno ? `#/imovel/${encodeURIComponent(retorno)}?aba=visita` : d.usuario.tipo === "cliente" ? "#/imoveis" : "#/anuncie"; rotear();
     } catch (err) { document.getElementById("cadErro").textContent = err.message; }
   });
+  document.getElementById("linkEsqueciSenha").addEventListener("click", (e) => {
+    e.preventDefault();
+    const caixa = document.getElementById("caixaRecuperar");
+    caixa.style.display = caixa.style.display === "none" ? "block" : "none";
+    const emailLogin = document.querySelector("#formLoginUsuario [name=email]").value;
+    if (emailLogin) document.getElementById("emailRecuperar").value = emailLogin;
+    document.getElementById("emailRecuperar").focus();
+  });
+  document.getElementById("btnRecuperarSenha").addEventListener("click", async () => {
+    const ok = document.getElementById("recuperarOk"), erro = document.getElementById("recuperarErro");
+    ok.style.display = "none"; erro.textContent = "";
+    try {
+      const d = await api("/api/recuperar-senha", { method: "POST",
+        body: JSON.stringify({ email: document.getElementById("emailRecuperar").value }) });
+      ok.textContent = "✅ " + d.mensagem;
+      ok.style.display = "block";
+    } catch (err) { erro.textContent = err.message; }
+  });
   document.getElementById("formLoginUsuario").addEventListener("submit", async (e) => {
     e.preventDefault();
     try { await api("/api/login", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
@@ -375,6 +448,36 @@ function paginaEntrar() {
       const retorno = sessionStorage.getItem("gr_retorno_visita"); sessionStorage.removeItem("gr_retorno_visita");
       location.hash = retorno ? `#/imovel/${encodeURIComponent(retorno)}?aba=visita` : "#/imoveis"; rotear();
     } catch (err) { document.getElementById("loginErro").textContent = err.message; }
+  });
+}
+
+function paginaRedefinirSenha(params) {
+  const token = params.get("token") || "";
+  app.innerHTML = `<section class="secao"><h2>Redefinir <em>senha</em></h2>
+    <p class="sub">Escolha uma nova senha para a sua conta no Portal Grupo Reis.</p>
+    ${token ? `<form class="formulario" id="formRedefinirSenha" style="max-width:480px">
+        <div class="campo"><label>Nova senha (mín. 8 caracteres) *</label><input name="senha" type="password" required autocomplete="new-password"></div>
+        <div class="campo"><label>Repita a nova senha *</label><input name="confirmacao" type="password" required autocomplete="new-password"></div>
+        <button class="btn" type="submit" style="width:100%">Salvar nova senha</button>
+        <p id="redefinirOk" style="display:none;color:var(--verde);font-weight:700;margin-top:14px"></p>
+        <p class="erro" id="redefinirErro"></p></form>`
+      : `<div class="vazio"><p>Este link está incompleto.</p>
+          <p style="margin-top:14px"><a class="btn" href="#/entrar">Pedir um novo link</a></p></div>`}
+  </section>`;
+  const form = document.getElementById("formRedefinirSenha");
+  if (!form) return;
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const dados = Object.fromEntries(new FormData(form));
+    const ok = document.getElementById("redefinirOk"), erro = document.getElementById("redefinirErro");
+    ok.style.display = "none"; erro.textContent = "";
+    if (dados.senha !== dados.confirmacao) { erro.textContent = "As senhas não conferem. Digite a mesma senha nos dois campos."; return; }
+    try {
+      const d = await api("/api/redefinir-senha", { method: "POST", body: JSON.stringify({ token, senha: dados.senha }) });
+      form.querySelectorAll("input,button").forEach((el) => el.disabled = true);
+      ok.innerHTML = `✅ ${esc(d.mensagem)} <a href="#/entrar">Entrar agora</a>`;
+      ok.style.display = "block";
+    } catch (err) { erro.textContent = err.message; }
   });
 }
 
@@ -560,7 +663,10 @@ function paginaPrivacidade() {
 
 function rotear() {
   if (location.hash === "#painel-gri") { location.href = "/admin"; return; }
-  const [caminho, query] = (location.hash.slice(1) || "/").split("?");
+  let [caminho, query] = (location.hash.slice(1) || "/").split("?");
+  // Link compartilhado limpo (/imovel/<código>, sem #): abre o detalhe.
+  if ((caminho === "/" || caminho === "") && location.pathname.startsWith("/imovel/"))
+    caminho = location.pathname;
   const params = new URLSearchParams(query || "");
   const [caminhoAnterior] = (hashAtual.slice(1) || "/").split("?");
   // Saindo da vitrine/home para um imóvel: guarda onde a pessoa estava.
@@ -575,7 +681,9 @@ function rotear() {
   else if (caminho.startsWith("/imovel/")) paginaDetalhe(decodeURIComponent(caminho.slice(8)), params);
   else if (caminho === "/servicos") paginaServicos();
   else if (caminho === "/anuncie") paginaAnuncie();
+  else if (caminho === "/favoritos") paginaFavoritos();
   else if (caminho === "/entrar") paginaEntrar();
+  else if (caminho === "/redefinir-senha") paginaRedefinirSenha(params);
   else if (caminho === "/projeto-casa-propria") paginaCasaPropria();
   else if (caminho === "/privacidade") paginaPrivacidade();
   else if (caminho === "/contato") paginaContato(params);
