@@ -347,6 +347,7 @@ function paginaEntrar() {
         <div id="camposAnunciante" style="display:none">
           <div class="campo"><label>CRECI (obrigatório p/ corretor/imobiliária)</label><input name="creci" placeholder="Ex.: MG 123456"></div>
           <div class="campo"><label>Empresa (imobiliária)</label><input name="empresa"></div>
+          <div class="campo"><label>CPF (corretor) ou CNPJ (imobiliária) *</label><input name="cpfCnpj" inputmode="numeric" placeholder="Só números — usado na cobrança da taxa de publicação"></div>
         </div>
         <div class="campo"><label>Senha (mín. 8 caracteres) *</label><input name="senha" type="password" required autocomplete="new-password"></div>
         <button class="btn" type="submit" style="width:100%">Cadastrar grátis</button>
@@ -429,16 +430,55 @@ async function paginaAnuncie() {
       <aside class="contato-info"><h3 style="margin-bottom:14px">Meus anúncios</h3>
         ${meus.length ? meus.map((i) => {
           const pag = meusPagamentos.find((p) => p.imovelId === i.id);
-          const podeInformar = pag && ["aguardando", "recusado"].includes(pag.status);
-          return `<p><strong>${esc(i.titulo)}</strong><br><small>${esc(i.id)} · status: ${esc(i.status)}${pag ? ` · pagamento: ${esc(pag.status)}` : ""}</small>${podeInformar ? `<br><button class="btn btn-contorno" data-comprovante="${esc(pag.id)}" style="margin-top:6px">Já paguei — informar comprovante</button>` : ""}${pag && pag.status === "comprovante_enviado" ? "<br><small>Comprovante informado — aguardando conferência da equipe.</small>" : ""}</p>`;
+          let extra = "";
+          if (pag && pag.metodo === "asaas_pix" && pag.status === "aguardando" && pag.pixPayload) {
+            extra = `<br>${pag.pixQrCodeImage ? `<img alt="QR Code Pix da taxa de publicação" src="data:image/png;base64,${esc(pag.pixQrCodeImage)}" style="width:180px;height:180px;margin-top:8px">` : ""}
+              <br><small>Pix copia e cola (R$ ${taxa})${pag.expiraEm ? " · válido até " + new Date(pag.expiraEm).toLocaleString("pt-BR") : ""}:</small>
+              <input readonly value="${esc(pag.pixPayload)}" style="width:100%;margin-top:4px" onclick="this.select()">
+              <br><button class="btn btn-contorno" data-copiar-pix="${esc(pag.pixPayload)}" style="margin-top:6px">Copiar código Pix</button>
+              <button class="btn btn-contorno" data-verificar="${esc(pag.id)}" style="margin-top:6px">Já paguei — verificar pagamento</button>
+              <br><small>Pagou? A confirmação é automática e o anúncio vai p/ moderação.</small>`;
+          } else if (pag && pag.metodo === "asaas_pix" && ["expirado", "recusado"].includes(pag.status)) {
+            extra = `<br><small>A cobrança venceu sem pagamento.</small><br><button class="btn btn-contorno" data-reemitir="${esc(pag.id)}" style="margin-top:6px">Gerar nova cobrança Pix</button>`;
+          } else if (pag && pag.erroCobranca) {
+            extra = `<br><small>${esc(pag.erroCobranca)}</small>
+              ${EU.temCpfCnpj ? "" : `<br><input data-cpf-cnpj placeholder="CPF ou CNPJ (só números)" inputmode="numeric" style="margin-top:6px">`}
+              <br><button class="btn btn-contorno" data-reemitir="${esc(pag.id)}" style="margin-top:6px">Gerar cobrança Pix</button>`;
+          } else if (pag && pag.status === "confirmado") {
+            extra = "<br><small>✅ Pagamento confirmado — anúncio na moderação.</small>";
+          } else if (pag && ["aguardando", "recusado"].includes(pag.status)) {
+            extra = `<br><button class="btn btn-contorno" data-comprovante="${esc(pag.id)}" style="margin-top:6px">Já paguei — informar comprovante</button>`;
+          } else if (pag && pag.status === "comprovante_enviado") {
+            extra = "<br><small>Comprovante informado — aguardando conferência da equipe.</small>";
+          }
+          return `<p><strong>${esc(i.titulo)}</strong><br><small>${esc(i.id)} · status: ${esc(i.status)}${pag ? ` · pagamento: ${esc(pag.status)}` : ""}</small>${extra}</p>`;
         }).join("") : "<p>Nenhum anúncio ainda.</p>"}
-        <p style="margin-top:16px">${esc(CONFIG.pixInstrucoes || "")}</p>
-        ${CONFIG.pixChave ? `<p>Chave Pix: <strong>${esc(CONFIG.pixChave)}</strong></p>` : ""}
+        ${CONFIG.cobrancaAutomatica ? `<p style="margin-top:16px">A taxa é cobrada por Pix automático: pagou, confirma sozinho e o anúncio vai p/ moderação — sem enviar comprovante.</p>` : `<p style="margin-top:16px">${esc(CONFIG.pixInstrucoes || "")}</p>${CONFIG.pixChave ? `<p>Chave Pix: <strong>${esc(CONFIG.pixChave)}</strong></p>` : ""}`}
       </aside>
     </div></section>`;
   document.querySelectorAll("[data-comprovante]").forEach((b) => b.addEventListener("click", async () => {
     try {
       await api(`/api/anunciante/pagamentos/${encodeURIComponent(b.dataset.comprovante)}/comprovante`, { method: "POST", body: JSON.stringify({ nota: "Comprovante enviado pelo WhatsApp" }) });
+      paginaAnuncie();
+    } catch (err) { document.getElementById("anuncioErro").textContent = err.message; }
+  }));
+  document.querySelectorAll("[data-copiar-pix]").forEach((b) => b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copiarPix); b.textContent = "Código copiado ✅"; }
+    catch { /* sem permissão de área de transferência: o campo acima seleciona no toque */ }
+  }));
+  document.querySelectorAll("[data-verificar]").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      const pag = await api(`/api/anunciante/pagamentos/${encodeURIComponent(b.dataset.verificar)}/verificar`, { method: "POST" });
+      if (pag.status !== "confirmado") alert("Ainda não consta o pagamento. Se você acabou de pagar, aguarde alguns instantes e verifique de novo.");
+      paginaAnuncie();
+    } catch (err) { document.getElementById("anuncioErro").textContent = err.message; }
+  }));
+  document.querySelectorAll("[data-reemitir]").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      const campoCpf = b.closest("p")?.querySelector("[data-cpf-cnpj]");
+      await api(`/api/anunciante/pagamentos/${encodeURIComponent(b.dataset.reemitir)}/reemitir`,
+        { method: "POST", body: JSON.stringify(campoCpf?.value ? { cpfCnpj: campoCpf.value } : {}) });
+      await recarregar();
       paginaAnuncie();
     } catch (err) { document.getElementById("anuncioErro").textContent = err.message; }
   }));
@@ -457,9 +497,18 @@ async function paginaAnuncie() {
     const dados = Object.fromEntries(new FormData(e.target));
     dados.fotos = String(dados.fotos || "").split(/\r?\n/).filter(Boolean);
     try { const r = await api("/api/anunciante/imoveis", { method: "POST", body: JSON.stringify(dados) });
+      e.target.reset();
+      if (r.pagamento?.metodo === "asaas_pix") {
+        // Recarrega a página: o QR/copia-e-cola aparece em "Meus anúncios".
+        await paginaAnuncie();
+        alert(r.pagamento.erroCobranca
+          ? "Anúncio recebido. " + r.pagamento.erroCobranca
+          : `Anúncio recebido! Pague a taxa de R$ ${taxa} no Pix ao lado (QR ou copia e cola). A confirmação é automática.`);
+        return;
+      }
       const ok = document.getElementById("anuncioOk");
       ok.textContent = r.pagamento ? `✅ Anúncio recebido e aguardando pagamento de R$ ${taxa} via Pix. ${r.pixChave ? "Chave: " + r.pixChave + ". " : ""}${r.pixInstrucoes || ""}` : "✅ Anúncio recebido e aguardando moderação.";
-      ok.style.display = "block"; e.target.reset();
+      ok.style.display = "block";
     } catch (err) { document.getElementById("anuncioErro").textContent = err.message; }
   });
 }

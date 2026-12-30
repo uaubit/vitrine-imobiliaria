@@ -21,9 +21,14 @@ site público + painel administrativo, em Node.js **sem dependências externas**
   descrição; após cadastro gratuito, vê todas as fotos, descrição completa,
   características, endereço e vídeo. Configurável por imóvel (liga/desliga, fotos livres)
 - 2 **imóveis fictícios de exemplo** (selo "Imóvel de exemplo"), editáveis/removíveis no painel
-- **Anuncie seu imóvel**: corretores e imobiliárias se cadastram (CRECI/empresa) e
-  publicam por **R$ 9,90 por anúncio via Pix** — o anúncio fica "aguardando pagamento",
-  depois da confirmação no painel vai para **moderação** e só então para a vitrine
+- **Anuncie seu imóvel**: corretores e imobiliárias se cadastram (CRECI/empresa +
+  CPF/CNPJ) e publicam por **R$ 9,90 por anúncio via Pix** — o anúncio fica
+  "aguardando pagamento", depois da confirmação vai para **moderação** e só então
+  para a vitrine. **Cobrança automática via Asaas preparada** (QR + copia e cola,
+  webhook confirma sozinho, expiração e reemissão; `npm test` roda com Asaas
+  simulado): liga só com `ASAAS_API_KEY`/`ASAAS_WEBHOOK_TOKEN` no `.env` do
+  servidor — passo a passo em `deploy/ATIVACAO-ASAAS.md`. Sem chave, modo seguro:
+  Pix manual do painel ou direto para a moderação, sem cobrar
 - Cadastro/login de clientes, corretores e imobiliárias; favoritos
 - Serviços (administração de aluguéis sem fiador, com as condições de garantia
   apresentadas no atendimento e definidas em contrato; venda, aluguel, portal

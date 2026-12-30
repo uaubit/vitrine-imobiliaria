@@ -69,6 +69,7 @@ function loadDB() {
   if (db.admin && (!db.admin.salt || !db.admin.hash)) db.admin = null; // admin vazio/corrompido não trava o 1º acesso
   db.config = { ...CONFIG_PADRAO, ...(db.config || {}) };
   db.leads ||= []; db.usuarios ||= []; db.pagamentos ||= []; db.administradores ||= [];
+  db.webhooksProcessados ||= []; // ids de eventos Asaas já tratados (idempotência)
   db.carrossel ||= [
     { id: "c1", foto: "assets/hero-casa.jpg", titulo: "Seu próximo imóvel em Belo Horizonte e região", texto: "Casas, apartamentos, lotes e lojas para comprar ou alugar.", link: "#/imoveis", ordem: 1, visivel: true },
     { id: "c2", foto: "assets/demo-casa-piscina.jpg", titulo: "Anuncie seu imóvel no portal", texto: "Corretores e imobiliárias publicam por R$ 9,90 por anúncio.", link: "#/anuncie", ordem: 2, visivel: true },
@@ -262,7 +263,8 @@ function imovelPublico(i, logado) {
     videoYoutube: "", endereco: "", quartos: 0, banheiros: 0, vagas: 0, area: 0, bloqueado: true,
   };
 }
-const usuarioPublico = (u) => u && ({ id: u.id, nome: u.nome, email: u.email, telefone: u.telefone, tipo: u.tipo, creci: u.creci, empresa: u.empresa, ativo: u.ativo, isento: !!u.isento });
+// CPF/CNPJ nunca sai do servidor: para fora vai só se está preenchido.
+const usuarioPublico = (u) => u && ({ id: u.id, nome: u.nome, email: u.email, telefone: u.telefone, tipo: u.tipo, creci: u.creci, empresa: u.empresa, ativo: u.ativo, isento: !!u.isento, temCpfCnpj: !!u.cpfCnpj });
 // Administradores do painel: principal (db.admin, nível geral) + equipe (db.administradores).
 const NIVEIS_ADMIN = ["geral", "editor", "moderador"];
 const adminPublico = (a) => a && ({ id: a.id, nome: a.nome, email: a.email, nivel: a.nivel, ativo: a.ativo, criadoEm: a.criadoEm });
@@ -302,6 +304,141 @@ const taxaEmAberto = (imovelId) => {
   return pagamentos.length > 0 &&
     !pagamentos.some((p) => p.status === "confirmado" || p.status === "isento");
 };
+// ---------- cobrança automática da taxa (Asaas) ----------
+// Preparado em 30/12/2026, SEM chave: só liga quando ASAAS_API_KEY existir no
+// .env do servidor (conta nova, após a Junta aprovar). Sem chave, vale o modo
+// seguro de antes: chave Pix manual do painel ou, sem ela, direto p/ moderação.
+// ASAAS_ENV=sandbox|producao (padrão sandbox: chave de produção só com
+// ASAAS_ENV=producao explícito). ASAAS_API_URL sobrescreve a base (testes).
+const ASAAS_API_KEY = process.env.ASAAS_API_KEY || "";
+const ASAAS_WEBHOOK_TOKEN = process.env.ASAAS_WEBHOOK_TOKEN || "";
+const ASAAS_BASE = (process.env.ASAAS_API_URL ||
+  (process.env.ASAAS_ENV === "producao" ? "https://api.asaas.com/v3" : "https://api-sandbox.asaas.com/v3")).replace(/\/$/, "");
+const cobrancaAutomaticaAtiva = () => !!ASAAS_API_KEY;
+
+// CPF/CNPJ com dígito verificador (o Asaas exige cpfCnpj p/ criar o pagador).
+function cpfCnpjValido(bruto) {
+  const d = String(bruto || "").replace(/\D/g, "");
+  if (/^(\d)\1+$/.test(d)) return "";
+  const digito = (base, pesos) => {
+    const soma = base.split("").reduce((s, n, i) => s + Number(n) * pesos[i], 0);
+    const resto = soma % 11;
+    return resto < 2 ? 0 : 11 - resto;
+  };
+  if (d.length === 11) {
+    if (digito(d.slice(0, 9), [10, 9, 8, 7, 6, 5, 4, 3, 2]) !== Number(d[9])) return "";
+    if (digito(d.slice(0, 10), [11, 10, 9, 8, 7, 6, 5, 4, 3, 2]) !== Number(d[10])) return "";
+    return d;
+  }
+  if (d.length === 14) {
+    if (digito(d.slice(0, 12), [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]) !== Number(d[12])) return "";
+    if (digito(d.slice(0, 13), [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]) !== Number(d[13])) return "";
+    return d;
+  }
+  return "";
+}
+
+async function asaasFetch(caminho, opcoes = {}) {
+  const controle = new AbortController();
+  const timer = setTimeout(() => controle.abort(), 15000);
+  try {
+    const r = await fetch(ASAAS_BASE + caminho, {
+      method: opcoes.method || "GET",
+      headers: {
+        "Content-Type": "application/json",
+        "User-Agent": "portal-grupo-reis",
+        access_token: ASAAS_API_KEY,
+      },
+      body: opcoes.body ? JSON.stringify(opcoes.body) : undefined,
+      signal: controle.signal,
+    });
+    const dados = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const detalhe = dados?.errors?.map((e) => e.description).filter(Boolean).join("; ");
+      const e = new Error(detalhe || `Asaas respondeu ${r.status}.`);
+      e.status = 502;
+      throw e;
+    }
+    return dados;
+  } finally { clearTimeout(timer); }
+}
+
+async function garantirClienteAsaas(usuario) {
+  if (usuario.asaasCustomerId) return usuario.asaasCustomerId;
+  if (!cpfCnpjValido(usuario.cpfCnpj)) {
+    const e = new Error("Informe seu CPF/CNPJ para gerar a cobrança da taxa.");
+    e.codigo = "sem_cpf_cnpj";
+    throw e;
+  }
+  const cliente = await asaasFetch("/customers", { method: "POST", body: {
+    name: usuario.empresa || usuario.nome,
+    cpfCnpj: usuario.cpfCnpj,
+    email: usuario.email,
+    mobilePhone: String(usuario.telefone || "").replace(/\D/g, "") || undefined,
+    externalReference: usuario.id,
+    notificationDisabled: true, // quem avisa é o portal, não o Asaas
+  } });
+  usuario.asaasCustomerId = cliente.id;
+  return cliente.id;
+}
+
+// Gera (ou regenera) a cobrança Pix de um pagamento e guarda QR + copia-e-cola.
+async function criarCobrancaAsaas(pagamento, usuario, imovel) {
+  const customer = await garantirClienteAsaas(usuario);
+  const vencimento = new Date(Date.now() + 3 * 24 * 3600e3).toISOString().slice(0, 10);
+  const cobranca = await asaasFetch("/payments", { method: "POST", body: {
+    customer,
+    billingType: "PIX",
+    value: Number(pagamento.valor),
+    dueDate: vencimento,
+    description: `Taxa de publicação de anúncio ${imovel.id} — Portal Grupo Reis Imobiliário`,
+    externalReference: pagamento.id,
+  } });
+  const qr = await asaasFetch(`/payments/${encodeURIComponent(cobranca.id)}/pixQrCode`);
+  if (pagamento.asaasPaymentId && pagamento.asaasPaymentId !== cobranca.id) {
+    pagamento.historicoCobrancas ||= [];
+    pagamento.historicoCobrancas.push({ asaasPaymentId: pagamento.asaasPaymentId, substituidaEm: new Date().toISOString() });
+  }
+  pagamento.metodo = "asaas_pix";
+  pagamento.asaasPaymentId = cobranca.id;
+  pagamento.asaasStatus = cobranca.status || "PENDING";
+  pagamento.pixPayload = qr.payload || "";
+  pagamento.pixQrCodeImage = qr.encodedImage || "";
+  pagamento.invoiceUrl = cobranca.invoiceUrl || "";
+  pagamento.expiraEm = qr.expirationDate || (vencimento + "T23:59:59.000Z");
+  pagamento.status = "aguardando";
+  delete pagamento.erroCobranca;
+  return pagamento;
+}
+
+// Confirmação automática (webhook ou verificação): idempotente — confirmar de
+// novo não muda nada. Pagamento confirmado manda o anúncio p/ a moderação
+// (regra atual mantida: pagamento + moderação antes da vitrine).
+function confirmarPagamento(pagamento, origem) {
+  if (["confirmado", "isento"].includes(pagamento.status)) return false;
+  pagamento.status = "confirmado";
+  pagamento.confirmadoEm = new Date().toISOString();
+  pagamento.origemConfirmacao = origem;
+  const i = db.imoveis.find((x) => x.id === pagamento.imovelId);
+  if (i?.status === "aguardando_pagamento") i.status = "pendente_moderacao";
+  return true;
+}
+
+// Cobrança Pix vencida sem pagamento vira "expirado" (não libera o anúncio;
+// o corretor reemite). Conferido na leitura, sem depender de tarefa agendada.
+function expirarPagamentosVencidos() {
+  const agora = Date.now();
+  let mudou = false;
+  for (const p of db.pagamentos) {
+    if (p.status === "aguardando" && p.metodo === "asaas_pix" && p.expiraEm && Date.parse(p.expiraEm) < agora) {
+      p.status = "expirado";
+      p.asaasStatus = p.asaasStatus || "OVERDUE";
+      mudou = true;
+    }
+  }
+  if (mudou) saveDB(db);
+}
+
 const tokenInstalacaoOk = (informado) => {
   const esperado = process.env.INSTALL_TOKEN || "";
   const dado = String(informado || "");
@@ -347,7 +484,8 @@ const server = http.createServer(async (req, res) => {
     }
     if (rota === "/api/config" && metodo === "GET") {
       const { emailPlataforma, emailRemetente, emailResponderPara, ...pub } = db.config;
-      return json(res, 200, { ...pub, carrossel: db.carrossel.filter((c) => c.visivel).sort((a, b) => a.ordem - b.ordem) });
+      // Só o fato de a cobrança automática estar ligada — nunca a chave.
+      return json(res, 200, { ...pub, cobrancaAutomatica: cobrancaAutomaticaAtiva(), carrossel: db.carrossel.filter((c) => c.visivel).sort((a, b) => a.ordem - b.ordem) });
     }
     if (rota === "/api/leads" && metodo === "POST") {
       if (!rateLimit(req, "leads", 10, 3600e3)) return json(res, 429, { erro: "Muitos envios. Tente novamente mais tarde." });
@@ -360,6 +498,48 @@ const server = http.createServer(async (req, res) => {
       return json(res, 201, { ok: true });
     }
     if (rota === "/api/health" && metodo === "GET") return json(res, 200, { ok: true });
+
+    // ===== webhook do Asaas (confirmação automática da taxa) =====
+    if (rota === "/api/webhooks/asaas" && metodo === "POST") {
+      if (!ASAAS_WEBHOOK_TOKEN) return json(res, 503, { erro: "Webhook não configurado." });
+      const informado = String(req.headers["asaas-access-token"] || "");
+      const tokenOk = informado.length === ASAAS_WEBHOOK_TOKEN.length &&
+        crypto.timingSafeEqual(Buffer.from(informado), Buffer.from(ASAAS_WEBHOOK_TOKEN));
+      if (!tokenOk) return json(res, 401, { erro: "Token inválido." });
+      const corpo = await lerJSON(req).catch(() => ({}));
+      const eventoId = limparTexto(corpo.id, 120);
+      if (eventoId && db.webhooksProcessados.includes(eventoId))
+        return json(res, 200, { ok: true, duplicado: true });
+      const cobranca = corpo.payment || {};
+      const pagamento = db.pagamentos.find((p) =>
+        (cobranca.id && p.asaasPaymentId === cobranca.id) ||
+        (cobranca.externalReference && p.id === cobranca.externalReference));
+      if (pagamento) {
+        pagamento.asaasStatus = limparTexto(cobranca.status, 40) || pagamento.asaasStatus;
+        if (["PAYMENT_RECEIVED", "PAYMENT_CONFIRMED"].includes(corpo.event)) {
+          // Só confirma se o valor bate com a taxa cobrada (centavo a centavo).
+          if (Math.abs(Number(cobranca.value) - Number(pagamento.valor)) < 0.005)
+            confirmarPagamento(pagamento, "asaas_webhook");
+          else pagamento.alertaValor = `Webhook ${corpo.event} com valor ${cobranca.value} ≠ taxa ${pagamento.valor}.`;
+        } else if (corpo.event === "PAYMENT_OVERDUE") {
+          if (pagamento.status === "aguardando") pagamento.status = "expirado";
+        } else if (["PAYMENT_REFUNDED", "PAYMENT_CHARGEBACK_REQUESTED"].includes(corpo.event)) {
+          pagamento.status = "estornado";
+          const i = db.imoveis.find((x) => x.id === pagamento.imovelId);
+          // Ainda não foi p/ vitrine: volta a aguardar pagamento. Se já está
+          // no ar, não tira sozinho — fica o alerta p/ o admin decidir.
+          if (i?.status === "pendente_moderacao") i.status = "aguardando_pagamento";
+          if (i?.status === "ativo") pagamento.alertaValor = "Estorno/chargeback com anúncio já na vitrine: revisar no painel.";
+        }
+      }
+      if (eventoId) {
+        db.webhooksProcessados.push(eventoId);
+        if (db.webhooksProcessados.length > 500) db.webhooksProcessados = db.webhooksProcessados.slice(-500);
+      }
+      saveDB(db);
+      // 200 mesmo p/ evento/cobrança desconhecidos: evita fila de reenvio.
+      return json(res, 200, { ok: true });
+    }
 
     // ===== cadastro / login de usuários =====
     if (rota === "/api/cadastro" && metodo === "POST") {
@@ -377,8 +557,13 @@ const server = http.createServer(async (req, res) => {
           return json(res, 400, { erro: tipo === "imobiliaria" ? "Informe o CRECI-J da imobiliária para publicar imóveis no portal." : "Informe seu CRECI para publicar imóveis no portal." });
         if (tipo === "imobiliaria" && limparTexto(b.empresa, 120).length < 2)
           return json(res, 400, { erro: "Informe o nome da imobiliária." });
+        // CPF/CNPJ é exigido p/ gerar a cobrança da taxa no Asaas.
+        if (!cpfCnpjValido(b.cpfCnpj))
+          return json(res, 400, { erro: tipo === "imobiliaria" ? "Informe um CNPJ válido da imobiliária (necessário p/ a cobrança da taxa de publicação)." : "Informe um CPF válido (necessário p/ a cobrança da taxa de publicação)." });
+      } else if (b.cpfCnpj && !cpfCnpjValido(b.cpfCnpj)) {
+        return json(res, 400, { erro: "CPF/CNPJ inválido. Confira os números ou deixe o campo vazio." });
       }
-      const u = { id: idNovo("US-"), nome: limparTexto(b.nome, 120), email, telefone: limparTexto(b.telefone, 30), tipo, creci: limparTexto(b.creci, 40), empresa: limparTexto(b.empresa, 120), ativo: true, isento: false, ...novoHash(String(b.senha)), criadoEm: new Date().toISOString() };
+      const u = { id: idNovo("US-"), nome: limparTexto(b.nome, 120), email, telefone: limparTexto(b.telefone, 30), tipo, creci: limparTexto(b.creci, 40), empresa: limparTexto(b.empresa, 120), cpfCnpj: cpfCnpjValido(b.cpfCnpj), ativo: true, isento: false, ...novoHash(String(b.senha)), criadoEm: new Date().toISOString() };
       db.usuarios.push(u);
       enfileirarEmail("cadastro", { nome: u.nome, email: u.email });
       saveDB(db);
@@ -405,27 +590,90 @@ const server = http.createServer(async (req, res) => {
         return json(res, 401, { erro: "Faça login como corretor, imobiliária ou anunciante para anunciar." });
       if (rota === "/api/anunciante/imoveis" && metodo === "GET")
         return json(res, 200, db.imoveis.filter((i) => i.anuncianteId === usuarioLogado.id));
-      if (rota === "/api/anunciante/pagamentos" && metodo === "GET")
+      if (rota === "/api/anunciante/pagamentos" && metodo === "GET") {
+        expirarPagamentosVencidos();
         return json(res, 200, db.pagamentos.filter((p) => p.usuarioId === usuarioLogado.id));
+      }
+      // Conta antiga sem CPF/CNPJ: informa aqui p/ destravar a cobrança.
+      if (rota === "/api/anunciante/cpf-cnpj" && metodo === "PUT") {
+        const corpo = await lerJSON(req).catch(() => ({}));
+        const cpfCnpj = cpfCnpjValido(corpo.cpfCnpj);
+        if (!cpfCnpj) return json(res, 400, { erro: "Informe um CPF ou CNPJ válido." });
+        usuarioLogado.cpfCnpj = cpfCnpj;
+        delete usuarioLogado.asaasCustomerId; // cliente Asaas nasce com o documento certo
+        saveDB(db);
+        return json(res, 200, { ok: true, usuario: usuarioPublico(usuarioLogado) });
+      }
       const mComprovante = rota.match(/^\/api\/anunciante\/pagamentos\/(.+)\/comprovante$/);
       if (mComprovante && metodo === "POST") {
         const pagamento = db.pagamentos.find((p) => p.id === decodeURIComponent(mComprovante[1]) && p.usuarioId === usuarioLogado.id);
         if (!pagamento) return json(res, 404, { erro: "Pagamento não encontrado." });
         if (pagamento.status === "confirmado" || pagamento.status === "isento")
           return json(res, 409, { erro: "Este pagamento já foi confirmado." });
+        if (pagamento.metodo === "asaas_pix")
+          return json(res, 409, { erro: "Este pagamento é automático: pague o Pix da cobrança e toque em “Já paguei — verificar pagamento”. Não precisa enviar comprovante." });
         const corpo = await lerJSON(req).catch(() => ({}));
         pagamento.status = "comprovante_enviado";
         pagamento.notaPagador = limparTexto(corpo.nota, 300);
         saveDB(db);
         return json(res, 200, pagamento);
       }
+      // Reemitir cobrança Pix automática (expirada, recusada ou com erro).
+      const mReemitir = rota.match(/^\/api\/anunciante\/pagamentos\/(.+)\/reemitir$/);
+      if (mReemitir && metodo === "POST") {
+        if (!cobrancaAutomaticaAtiva())
+          return json(res, 409, { erro: "A cobrança automática ainda não está ativa. Fale com a equipe no WhatsApp " + db.config.whatsappExibicao + "." });
+        expirarPagamentosVencidos();
+        const pagamento = db.pagamentos.find((p) => p.id === decodeURIComponent(mReemitir[1]) && p.usuarioId === usuarioLogado.id);
+        if (!pagamento) return json(res, 404, { erro: "Pagamento não encontrado." });
+        if (["confirmado", "isento"].includes(pagamento.status))
+          return json(res, 409, { erro: "Este pagamento já foi confirmado." });
+        // Cobrança ainda válida: devolve a mesma, sem gerar outra à toa.
+        if (pagamento.status === "aguardando" && pagamento.pixPayload && !pagamento.erroCobranca)
+          return json(res, 200, pagamento);
+        const corpo = await lerJSON(req).catch(() => ({}));
+        if (corpo.cpfCnpj) {
+          const cpfCnpj = cpfCnpjValido(corpo.cpfCnpj);
+          if (!cpfCnpj) return json(res, 400, { erro: "Informe um CPF ou CNPJ válido." });
+          usuarioLogado.cpfCnpj = cpfCnpj;
+          delete usuarioLogado.asaasCustomerId;
+        }
+        const imovel = db.imoveis.find((i) => i.id === pagamento.imovelId);
+        try {
+          await criarCobrancaAsaas(pagamento, usuarioLogado, imovel || { id: pagamento.imovelId });
+        } catch (e) {
+          pagamento.erroCobranca = e.message;
+          saveDB(db);
+          return json(res, e.codigo === "sem_cpf_cnpj" ? 400 : 502, { erro: e.message, pagamento });
+        }
+        saveDB(db);
+        return json(res, 200, pagamento);
+      }
+      // "Já paguei": confere direto no Asaas (rede de segurança se o webhook atrasar).
+      const mVerificar = rota.match(/^\/api\/anunciante\/pagamentos\/(.+)\/verificar$/);
+      if (mVerificar && metodo === "POST") {
+        const pagamento = db.pagamentos.find((p) => p.id === decodeURIComponent(mVerificar[1]) && p.usuarioId === usuarioLogado.id);
+        if (!pagamento) return json(res, 404, { erro: "Pagamento não encontrado." });
+        if (["confirmado", "isento"].includes(pagamento.status)) return json(res, 200, pagamento);
+        if (!cobrancaAutomaticaAtiva() || !pagamento.asaasPaymentId)
+          return json(res, 409, { erro: "Não há cobrança automática para verificar neste pagamento." });
+        const cobranca = await asaasFetch(`/payments/${encodeURIComponent(pagamento.asaasPaymentId)}`);
+        pagamento.asaasStatus = cobranca.status || pagamento.asaasStatus;
+        if (["RECEIVED", "CONFIRMED"].includes(cobranca.status) &&
+            Math.abs(Number(cobranca.value) - Number(pagamento.valor)) < 0.005)
+          confirmarPagamento(pagamento, "asaas_verificacao");
+        else expirarPagamentosVencidos();
+        saveDB(db);
+        return json(res, 200, pagamento);
+      }
       if (rota === "/api/anunciante/imoveis" && metodo === "POST") {
         if (!rateLimit(req, "anuncio", 20, 3600e3)) return json(res, 429, { erro: "Muitos anúncios em pouco tempo." });
         const corpo = await lerJSON(req);
-        // Modo seguro: sem chave Pix configurada no painel, não cobra nada —
-        // o anúncio vai direto para a moderação até a chave ser cadastrada.
+        // Modo seguro: sem cobrança automática (Asaas) e sem chave Pix manual
+        // no painel, não cobra nada — o anúncio vai direto p/ a moderação.
         const precisaPagar = ["corretor", "imobiliaria"].includes(usuarioLogado.tipo) && !usuarioLogado.isento &&
-          numero(db.config.taxaPublicacao) > 0 && !!limparTexto(db.config.pixChave, 200);
+          numero(db.config.taxaPublicacao) > 0 &&
+          (cobrancaAutomaticaAtiva() || !!limparTexto(db.config.pixChave, 200));
         // Anunciante não escolhe código, destaque nem selo de exemplo.
         const imovel = validarImovel({ ...corpo, id: "", destaque: false, exemplo: false, anuncianteId: usuarioLogado.id, status: precisaPagar ? "aguardando_pagamento" : "pendente_moderacao" });
         if (!imovel.titulo) return json(res, 400, { erro: "Informe o título do imóvel." });
@@ -433,11 +681,17 @@ const server = http.createServer(async (req, res) => {
         db.imoveis.unshift(imovel);
         let pagamento = null;
         if (precisaPagar) {
-          pagamento = { id: idNovo("PG-"), imovelId: imovel.id, usuarioId: usuarioLogado.id, valor: db.config.taxaPublicacao, status: "aguardando", criadoEm: new Date().toISOString() };
+          pagamento = { id: idNovo("PG-"), imovelId: imovel.id, usuarioId: usuarioLogado.id, valor: db.config.taxaPublicacao, status: "aguardando", metodo: cobrancaAutomaticaAtiva() ? "asaas_pix" : "pix_manual", criadoEm: new Date().toISOString() };
           db.pagamentos.unshift(pagamento);
+          if (cobrancaAutomaticaAtiva()) {
+            // Se o Asaas falhar (ou faltar CPF/CNPJ de conta antiga), o anúncio
+            // não se perde: fica aguardando e o corretor reemite a cobrança.
+            try { await criarCobrancaAsaas(pagamento, usuarioLogado, imovel); }
+            catch (e) { pagamento.erroCobranca = e.message; }
+          }
         }
         saveDB(db);
-        return json(res, 201, { imovel, pagamento, pixChave: db.config.pixChave, pixInstrucoes: db.config.pixInstrucoes, taxa: db.config.taxaPublicacao });
+        return json(res, 201, { imovel, pagamento, cobrancaAutomatica: cobrancaAutomaticaAtiva(), pixChave: db.config.pixChave, pixInstrucoes: db.config.pixInstrucoes, taxa: db.config.taxaPublicacao });
       }
       return json(res, 404, { erro: "Rota não encontrada." });
     }
@@ -521,7 +775,7 @@ const server = http.createServer(async (req, res) => {
         imoveis: db.imoveis.length, ativos: db.imoveis.filter((i) => i.status === "ativo").length,
         leads: db.leads.length, leadsNovos: db.leads.filter((l) => l.status === "novo").length,
         usuarios: db.usuarios.length,
-        pagamentosAguardando: db.pagamentos.filter((p) => ["aguardando", "comprovante_enviado"].includes(p.status)).length,
+        pagamentosAguardando: db.pagamentos.filter((p) => ["aguardando", "comprovante_enviado", "expirado"].includes(p.status)).length,
         moderacao: db.imoveis.filter((i) => i.status === "pendente_moderacao").length,
         receita: db.pagamentos.filter((p) => p.status === "confirmado").reduce((s, p) => s + p.valor, 0),
         emailsNaFila: db.emailOutbox.filter((e) => e.status === "aguardando_envio").length,
@@ -580,13 +834,17 @@ const server = http.createServer(async (req, res) => {
         saveDB(db); return json(res, 200, i);
       }
       // pagamentos
-      if (rota === "/api/admin/pagamentos" && metodo === "GET")
+      if (rota === "/api/admin/pagamentos" && metodo === "GET") {
+        expirarPagamentosVencidos();
         return json(res, 200, db.pagamentos.map((p) => ({ ...p, imovelTitulo: db.imoveis.find((i) => i.id === p.imovelId)?.titulo || p.imovelId, usuarioNome: db.usuarios.find((u) => u.id === p.usuarioId)?.nome || "" })));
+      }
       const mPag = rota.match(/^\/api\/admin\/pagamentos\/(.+)\/(confirmar|recusar|isentar)$/);
       if (mPag && metodo === "POST") {
         const p = db.pagamentos.find((x) => x.id === decodeURIComponent(mPag[1]));
         if (!p) return json(res, 404, { erro: "Pagamento não encontrado." });
-        if (!["aguardando", "comprovante_enviado"].includes(p.status))
+        // Expirado também resolve na mão (reserva): confirmar/isentar libera
+        // p/ moderação mesmo se a cobrança automática venceu sem pagar.
+        if (!["aguardando", "comprovante_enviado", "expirado"].includes(p.status))
           return json(res, 409, { erro: "Este pagamento já foi resolvido (" + p.status + "). Para tirar o anúncio do ar, mude o status do imóvel." });
         const i = db.imoveis.find((x) => x.id === p.imovelId);
         if (mPag[2] === "confirmar") { p.status = "confirmado"; if (i?.status === "aguardando_pagamento") i.status = "pendente_moderacao"; }

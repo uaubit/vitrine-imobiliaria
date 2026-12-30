@@ -206,13 +206,13 @@ async function telaPagamentos() {
   mostrarMenu();
   const lista = await api("/api/admin/pagamentos");
   app.innerHTML = `<h2>Pagamentos de <em>publicação</em></h2>
-    <p class="sub">Confirme o Pix recebido para liberar o anúncio para a moderação. Isentar libera sem pagamento.</p>
+    <p class="sub">Cobrança automática (Asaas) confirma sozinha pelo webhook e manda o anúncio p/ moderação. Confirmar/isentar na mão é a reserva. Isentar libera sem pagamento.</p>
     <div class="tabela-wrap"><table><thead><tr><th>Data</th><th>Anúncio</th><th>Anunciante</th><th>Valor</th><th>Status</th><th>Ações</th></tr></thead>
     <tbody>${lista.map((p) => `<tr><td>${new Date(p.criadoEm).toLocaleString("pt-BR")}</td>
       <td><strong>${esc(p.imovelTitulo)}</strong><br><small>${esc(p.imovelId)}</small></td>
       <td>${esc(p.usuarioNome)}</td><td>${fmtReal(p.valor)}</td>
-      <td><span class="pilula ${esc(p.status)}">${esc(p.status)}</span></td>
-      <td>${["aguardando", "comprovante_enviado"].includes(p.status) ? `<div class="acoes-linha">
+      <td><span class="pilula ${esc(p.status)}">${esc(p.status)}</span><br><small>${p.metodo === "asaas_pix" ? "Pix automático (Asaas)" : "Pix manual"}${p.expiraEm && p.status === "aguardando" ? " · vence " + new Date(p.expiraEm).toLocaleString("pt-BR") : ""}${p.erroCobranca ? "<br>⚠️ " + esc(p.erroCobranca) : ""}${p.alertaValor ? "<br>⚠️ " + esc(p.alertaValor) : ""}</small></td>
+      <td>${["aguardando", "comprovante_enviado", "expirado"].includes(p.status) ? `<div class="acoes-linha">
         <button class="btn btn-mini" data-pag="${esc(p.id)}" data-acao="confirmar">Confirmar Pix</button>
         <button class="btn btn-contorno btn-mini" data-pag="${esc(p.id)}" data-acao="isentar">Isentar</button>
         <button class="btn btn-perigo btn-mini" data-pag="${esc(p.id)}" data-acao="recusar">Recusar</button></div>` : "—"}</td></tr>`).join("") || `<tr><td colspan="6">Nenhum pagamento ainda.</td></tr>`}
