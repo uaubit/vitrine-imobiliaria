@@ -26,14 +26,25 @@ function atualizarContadorFavoritos() {
 const youtubeId = (u) => (String(u || "").match(/(?:youtube\.com\/(?:watch\?[^#]*\bv=|shorts\/|live\/|embed\/|v\/)|youtu\.be\/)([\w-]{6,20})/) || [])[1] || "";
 
 document.getElementById("menuBtn").addEventListener("click", () => document.getElementById("menu").classList.toggle("aberto"));
-// Acesso oculto ao painel (sem botão para o público): 5 toques na logo
-// ou endereço com #painel-gri levam ao /admin (senha continua exigida).
-let toquesLogo = 0, ultimoToqueLogo = 0;
+// Atalho ao painel: 5 toques rápidos na logo (ou #painel-gri) levam ao
+// /admin (senha continua exigida); há também link no rodapé.
+// O clique normal NÃO pode navegar de imediato: a logo é <a href="/"> e
+// cada clique recarregava a página, zerando o contador antes do 5º toque.
+// Por isso seguramos a ida para a home por 700ms; se vierem mais toques,
+// eles contam, e no 5º abre o painel sem recarregar no meio.
+let toquesLogo = 0, ultimoToqueLogo = 0, timerLogo = null;
 document.getElementById("marcaLogo").addEventListener("click", (e) => {
+  e.preventDefault();
   const agora = Date.now();
   toquesLogo = agora - ultimoToqueLogo < 2000 ? toquesLogo + 1 : 1;
   ultimoToqueLogo = agora;
-  if (toquesLogo >= 5) { e.preventDefault(); toquesLogo = 0; location.href = "/admin"; }
+  clearTimeout(timerLogo);
+  if (toquesLogo >= 5) { toquesLogo = 0; location.href = "/admin"; return; }
+  timerLogo = setTimeout(() => {
+    toquesLogo = 0;
+    if (location.pathname !== "/" || (location.hash && location.hash !== "#/")) location.href = "/";
+    else window.scrollTo({ top: 0, behavior: "smooth" });
+  }, 700);
 });
 document.getElementById("menu").addEventListener("click", () => document.getElementById("menu").classList.remove("aberto"));
 if (!localStorage.getItem("gr_cookie_ok")) document.getElementById("cookieAviso").style.display = "flex";
