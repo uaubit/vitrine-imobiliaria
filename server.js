@@ -75,6 +75,7 @@ function loadDB() {
   if (db.config.casaPropriaVisitaVirtualTexto === "Entre na casa antes dela ser montada no seu lote. O vídeo do modelo 3D mostra a estrutura da casa IPS, modelo inovado, e percorre os ambientes por dentro. Medidas, acabamentos e condições do seu caso são conferidos no atendimento e formalizados em contrato — aqui não prometemos valor de entrada, contemplação nem prazo de entrega.") db.config.casaPropriaVisitaVirtualTexto = CONFIG_PADRAO.casaPropriaVisitaVirtualTexto;
   db.leads ||= []; db.usuarios ||= []; db.pagamentos ||= []; db.administradores ||= [];
   db.webhooksProcessados ||= []; // ids de eventos Asaas já tratados (idempotência)
+  db.integracaoPendentes ||= []; // leads aguardando envio ao sistema Grupo Reis
   db.recuperacoesSenha ||= []; // tokens de recuperação (só o hash, uso único)
   db.carrossel ||= [
     { id: "c1", foto: "assets/hero-casa.jpg", titulo: "Seu próximo imóvel em Belo Horizonte e região", texto: "Casas, apartamentos, lotes e lojas para comprar ou alugar.", link: "#/imoveis", ordem: 1, visivel: true },
@@ -377,6 +378,7 @@ function validarImovel(b, existente) {
     paredeCadastro: b.paredeCadastro !== false && b.paredeCadastro !== "false",
     fotosLivres: Math.max(0, Math.min(20, numero(b.fotosLivres ?? 2))),
     anuncianteId: existente?.anuncianteId ?? b.anuncianteId ?? null,
+    refSistema: existente?.refSistema ?? (limparTexto(b.refSistema, 80) || null),
     status: statusOk.includes(b.status) ? b.status : (existente?.status || "ativo"),
     criadoEm: existente?.criadoEm || new Date().toISOString(),
   };
@@ -388,6 +390,7 @@ function validarImovel(b, existente) {
 function imovelPublico(i, logado) {
   const base = { ...i };
   delete base.anuncianteId;
+  delete base.refSistema; // referência interna da integração, nunca pública
   const visita = i.videoVisitaVirtual || i.videoYoutube || "";
   if (logado) return { ...base, videoVisitaVirtual: visita, temVisitaVirtual: !!visita, visitaVirtualBloqueada: false, bloqueado: false };
   const travaVisita = { videoVisitaVirtual: "", temVisitaVirtual: !!visita, visitaVirtualBloqueada: !!visita };
@@ -440,6 +443,49 @@ const taxaEmAberto = (imovelId) => {
   return pagamentos.length > 0 &&
     !pagamentos.some((p) => p.status === "confirmado" || p.status === "isento");
 };
+// ---------- integração sistema Grupo Reis ↔ portal (01/01/2027) ----------
+// Chave compartilhada só no .env dos servidores (INTEGRACAO_SISTEMA_PORTAL_CHAVE).
+// Sem chave, os endpoints de integração ficam fechados (503) e nenhum lead é
+// enviado — o portal continua funcionando sozinho.
+const INTEGRACAO_CHAVE = process.env.INTEGRACAO_SISTEMA_PORTAL_CHAVE || "";
+const SISTEMA_URL = (process.env.SISTEMA_URL || "http://127.0.0.1:8787").replace(/\/$/, "");
+function integracaoAutorizada(req) {
+  if (!INTEGRACAO_CHAVE) return false;
+  const informada = String(req.headers["x-integracao-chave"] || "");
+  return informada.length === INTEGRACAO_CHAVE.length &&
+    crypto.timingSafeEqual(Buffer.from(informada), Buffer.from(INTEGRACAO_CHAVE));
+}
+// Lead/cadastro do portal cai no Funil de Leads do sistema (origem Portal,
+// dedupe lá por refPortal). Não trava o visitante: fila com reenvio.
+function enfileirarLeadSistema(payload) {
+  if (!INTEGRACAO_CHAVE) return;
+  if (db.integracaoPendentes.some((p) => p.payload.refPortal === payload.refPortal)) return;
+  db.integracaoPendentes.push({ id: idNovo("IN-"), payload, tentativas: 0, criadoEm: new Date().toISOString() });
+  saveDB(db);
+  processarIntegracaoPendentes();
+}
+let processandoIntegracao = false;
+async function processarIntegracaoPendentes() {
+  if (processandoIntegracao || !INTEGRACAO_CHAVE || !db.integracaoPendentes.length) return;
+  processandoIntegracao = true;
+  try {
+    for (const item of [...db.integracaoPendentes]) {
+      try {
+        const r = await fetch(SISTEMA_URL + "/integracao/portal-lead", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-integracao-chave": INTEGRACAO_CHAVE },
+          body: JSON.stringify(item.payload),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (r.ok) db.integracaoPendentes = db.integracaoPendentes.filter((p) => p.id !== item.id);
+        else item.tentativas++;
+      } catch { item.tentativas++; }
+    }
+    saveDB(db);
+  } finally { processandoIntegracao = false; }
+}
+setInterval(processarIntegracaoPendentes, 60e3).unref();
+
 // ---------- cobrança automática da taxa (Asaas) ----------
 // Preparado em 30/12/2026, SEM chave: só liga quando ASAAS_API_KEY existir no
 // .env do servidor (conta nova, após a Junta aprovar). Sem chave, vale o modo
@@ -811,9 +857,47 @@ const server = http.createServer(async (req, res) => {
       if (lead.telefone.replace(/\D/g, "").length < 8) return json(res, 400, { erro: "Informe um telefone/WhatsApp válido com DDD." });
       if (lead.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(lead.email)) return json(res, 400, { erro: "Informe um e-mail válido ou deixe o campo vazio." });
       db.leads.unshift(lead); saveDB(db);
+      enfileirarLeadSistema({ refPortal: lead.id, nome: lead.nome, telefone: lead.telefone, email: lead.email, interesse: lead.interesse || lead.imovel, mensagem: lead.mensagem });
       return json(res, 201, { ok: true });
     }
     if (rota === "/api/health" && metodo === "GET") return json(res, 200, { ok: true });
+
+    // ===== integração com o sistema Grupo Reis (chave interna) =====
+    if (rota.startsWith("/api/integracao/")) {
+      if (!INTEGRACAO_CHAVE) return json(res, 503, { erro: "Integração não configurada." });
+      if (!integracaoAutorizada(req)) return json(res, 401, { erro: "Chave de integração inválida." });
+      if (rota === "/api/integracao/imoveis" && metodo === "POST") {
+        const b = await lerJSON(req);
+        const refSistema = limparTexto(b.refSistema, 80);
+        if (!refSistema) return json(res, 400, { erro: "Informe refSistema." });
+        if (!limparTexto(b.titulo, 140) || !limparTexto(b.cidade, 80))
+          return json(res, 400, { erro: "Informe título e cidade do imóvel." });
+        const existente = db.imoveis.find((x) => x.refSistema === refSistema);
+        // Publicação vinda do sistema sempre passa pela moderação do painel.
+        const imovel = validarImovel({ ...b, refSistema, exemplo: false, status: "pendente_moderacao" }, existente);
+        if (existente) db.imoveis[db.imoveis.indexOf(existente)] = imovel;
+        else db.imoveis.unshift(imovel);
+        saveDB(db);
+        return json(res, existente ? 200 : 201, { ok: true, id: imovel.id, status: imovel.status, atualizado: !!existente });
+      }
+      if (rota === "/api/integracao/imoveis" && metodo === "GET") {
+        return json(res, 200, db.imoveis.map((i) => ({
+          id: i.id, refSistema: i.refSistema || null, status: i.status, titulo: i.titulo,
+          finalidade: i.finalidade, tipo: i.tipo, preco: i.preco, cidade: i.cidade, bairro: i.bairro,
+          endereco: i.endereco, quartos: i.quartos, banheiros: i.banheiros, vagas: i.vagas,
+          area: i.area, fotos: i.fotos, descricao: i.descricao, destaque: !!i.destaque,
+        })));
+      }
+      if (rota === "/api/integracao/imoveis/remover" && metodo === "POST") {
+        const b = await lerJSON(req);
+        const refSistema = limparTexto(b.refSistema, 80);
+        const antes = db.imoveis.length;
+        db.imoveis = db.imoveis.filter((x) => x.refSistema !== refSistema);
+        saveDB(db);
+        return json(res, 200, { ok: true, removido: db.imoveis.length < antes });
+      }
+      return json(res, 404, { erro: "Rota de integração não encontrada." });
+    }
 
     // ===== webhook do Asaas (confirmação automática da taxa) =====
     if (rota === "/api/webhooks/asaas" && metodo === "POST") {
@@ -883,6 +967,7 @@ const server = http.createServer(async (req, res) => {
       db.usuarios.push(u);
       enfileirarEmail("cadastro", { nome: u.nome, email: u.email });
       saveDB(db);
+      enfileirarLeadSistema({ refPortal: u.id, nome: u.nome, telefone: u.telefone, email: u.email, interesse: "Cadastro no portal (" + u.tipo + ")", mensagem: "" });
       const token = novaSessao({ tipo: "usuario", id: u.id, usuario: u.email });
       return json(res, 201, { ok: true, usuario: usuarioPublico(u) }, { "Set-Cookie": cookieSessao(req, token) });
     }
